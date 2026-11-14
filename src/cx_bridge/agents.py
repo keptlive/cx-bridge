@@ -432,7 +432,7 @@ class AgentLibrary:
         env = dict(os.environ)
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
         process = subprocess.Popen([sys.executable, "-m", "cx_bridge", "--config", str(self.config_file), "scheduler", "serve"],
-                                   cwd=self.root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   cwd=Path(sys.executable).parent, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, **options)
         # Reap the child if this caller stays alive, without tying the worker lifetime to it.
         threading.Thread(target=process.wait, daemon=True).start()
