@@ -15,10 +15,12 @@ function agentTab(name) {
 function portrait(agent) {
   const face = node("span", "", "agent-portrait");
   face.setAttribute("aria-hidden", "true");
-  const motif = parseInt(agent.id.slice(-2), 16) % 4;
-  face.classList.add("portrait-" + motif);
+  face.dataset.emblemSeed = String(parseInt(agent.id.slice(-8), 16));
+  face.dataset.emblemVariant = String(Number(face.dataset.emblemSeed) % 4);
   face.append(node("span", (agent.name.match(/\p{L}/gu) || ["A"]).slice(0, 2).join("").toUpperCase(), "agent-monogram"));
-  face.append(node("span", ["☉", "☽", "♄", "✧"][motif], "planetary-sigil"));
+  const emblem = node("img", "", "agent-emblem"); emblem.alt = ""; emblem.hidden = true;
+  face.append(emblem);
+  window.CXAppearance?.decoratePortrait(face);
   return face;
 }
 
@@ -152,7 +154,8 @@ function renderAgentList() {
     button.type = "button";
     button.setAttribute("aria-pressed", String(agent.id === libraryState.agent?.id));
     const scheduled = agent.tasks.filter((task) => task.enabled).length;
-    button.append(node("strong", agent.name), node("span", agent.model, "meta"),
+    const identity = node("span", "", "agent-choice-identity"); identity.append(portrait(agent), node("strong", agent.name));
+    button.append(identity, node("span", agent.model, "meta"),
       node("span", scheduled ? scheduled + " scheduled" : agent.tasks.length + " tasks", "meta"));
     const latest = data.runs.find((r) => r.agent_id === agent.id);
     if (latest) button.append(status(latest.state));

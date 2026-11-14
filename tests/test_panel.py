@@ -130,11 +130,13 @@ class PanelTests(unittest.TestCase):
                     self.assertEqual(invalid.exception.code, 400)
                 with urlopen(Request(url + "/api/library", headers=headers), timeout=5) as response:
                     self.assertEqual(json.load(response)["agents"], [])
-                for asset in ("/", "/agents.js", "/panel.js", "/panel.css", "/themes.js", "/theme-celestial.css"):
+                for asset in ("/", "/agents.js", "/panel.js", "/panel.css", "/themes.js", "/themes.json",
+                              "/theme-expedition.css", "/theme-expedition-scene.svg"):
                     with urlopen(url + asset, timeout=5) as response:
                         self.assertTrue(response.read())
                         self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
-                for missing in ("/theme-missing.css", "/theme-../panel.css"):
+                        self.assertIn("img-src 'self'", response.headers["Content-Security-Policy"])
+                for missing in ("/theme-missing.css", "/theme-../panel.css", "/theme-celestial.css", "/theme-missing.svg"):
                     with self.assertRaises(HTTPError) as denied:
                         urlopen(Request(url + missing, headers=headers), timeout=5)
                     self.assertEqual(denied.exception.code, 404)

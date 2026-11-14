@@ -127,7 +127,9 @@ def main():
             raise RuntimeError("Installed agent library failed")
         subprocess.run([str(python), "-c", "from importlib.resources import files; from cx_bridge import cli; from cx_bridge.agents import AgentLibrary; import sys; "
                         "assets=files('cx_bridge').joinpath('panel_assets'); "
-                        "assert all(assets.joinpath(n).is_file() for n in ('index.html','panel.css','panel.js','agents.js','themes.js','theme-celestial.css')); "
+                        "assert all(assets.joinpath(n).is_file() for n in ('index.html','panel.css','panel.js','agents.js','themes.js')); "
+                        "from cx_bridge.panel import theme_catalog; catalog=theme_catalog(); "
+                        "assert {s['id'] for s in catalog['themes']} == {'expedition','library','botanical','maritime'} and not catalog['unavailable']; "
                         "lib=AgentLibrary(cli,sys.argv[1]); run=lib.queue_run(sys.argv[2]); lib.execute_next(); "
                         "assert lib.run_detail(run['id'])['state']=='succeeded'", str(file), task["id"]],
                        cwd=root, env=env, check=True, capture_output=True, timeout=20)

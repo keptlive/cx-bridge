@@ -24,16 +24,9 @@
   </header>
   <main>
     <section id="agents" aria-labelledby="agents-title">
-      <div class="page-head celestial-head">
-        <div class="celestial-intro"><p class="eyebrow" id="workspace-eyebrow">WORKSPACE</p><h1 id="agents-title">Agents</h1><p class="muted">Create and schedule agents in Claude or Codex.<br>Review their tasks, activity, and outputs here.</p><button type="button" class="button" id="new-agent">+ Create manually</button></div>
-        <svg class="zodiac-chart" viewBox="0 0 260 260" aria-hidden="true" focusable="false">
-          <g class="chart-rings" fill="none" stroke="currentColor" stroke-width=".65"><circle cx="130" cy="130" r="116"/><circle cx="130" cy="130" r="107"/><circle cx="130" cy="130" r="85"/><circle cx="130" cy="130" r="58"/>
-            <path d="M130 14v31 M188 29l-15.5 26.8 M230.5 72l-26.8 15.5 M246 130h-31 M230.5 188l-26.8-15.5 M188 230.5l-15.5-26.8 M130 246v-31 M72 230.5l15.5-26.8 M29.5 188l26.8-15.5 M14 130h31 M29.5 72l26.8 15.5 M72 29.5l15.5 26.8"/>
-            <path d="M130 45 203.6 172.5H56.4Z M130 215 56.4 87.5h147.2Z" opacity=".35"/>
-          </g>
-          <g class="chart-glyphs" fill="currentColor" text-anchor="middle" dominant-baseline="central"><text x="155" y="37">♈</text><text x="198" y="62">♉</text><text x="223" y="105">♊</text><text x="223" y="155">♋</text><text x="198" y="198">♌</text><text x="155" y="223">♍</text><text x="105" y="223">♎</text><text x="62" y="198">♏</text><text x="37" y="155">♐</text><text x="37" y="105">♑</text><text x="62" y="62">♒</text><text x="105" y="37">♓</text></g>
-          <g class="chart-moon" fill="none" stroke="currentColor"><path d="M145 99a35 35 0 1 0 0 62 33 33 0 0 1 0-62Z" stroke-width="1.3"/><path d="m154 117 2.5 7.5 7.5 2.5-7.5 2.5-2.5 7.5-2.5-7.5-7.5-2.5 7.5-2.5Z" stroke-width=".8"/><circle cx="165" cy="150" r="1.5" fill="currentColor"/></g>
-        </svg>
+      <div class="page-head workspace-head">
+        <div class="workspace-intro"><p class="eyebrow" id="workspace-eyebrow">WORKSPACE</p><h1 id="agents-title">Agents</h1><p class="muted">Create and schedule agents in Claude or Codex.<br>Review their tasks, activity, and outputs here.</p><button type="button" class="button" id="new-agent">+ Create manually</button></div>
+        <img class="theme-art" id="theme-art" alt="" aria-hidden="true" hidden>
       </div>
       <div class="runner-bar"><span id="runner-status" role="status">Checking background runner…</span><span class="muted">Scheduled tasks run automatically while this computer is awake.</span><button type="button" class="button small" id="runner-toggle">Start runner</button><button type="button" class="button small" id="reload-library">Reload</button></div>
       <p id="library-notice" class="notice" role="status" aria-live="polite"></p>

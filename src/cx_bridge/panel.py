@@ -22,6 +22,63 @@ ROUTES["/themes.js"] = "themes.js"
 MAX_REQUEST = MAX_PACKAGE * 6 + 1024
 
 
+def theme_asset_path(name):
+    if not isinstance(name, str) or not re.fullmatch(r"theme-[a-z0-9-]+\.(css|svg)", name):
+        return None
+    path = ASSETS / name
+    return path if path.is_file() and path.resolve().parent == ASSETS.resolve() else None
+
+
+def theme_catalog():
+    """Discover data-only skins without adding routes or executable registry code."""
+    themes, unavailable = [], []
+    for path in sorted(ASSETS.glob("theme-*.json")):
+        try:
+            if path.resolve().parent != ASSETS.resolve() or path.stat().st_size > 16384:
+                raise ValueError()
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            key = path.stem.removeprefix("theme-")
+            if (not re.fullmatch(r"[a-z0-9-]+", key) or key in ("professional", "celestial")
+                    or not isinstance(raw, dict) or raw.get("id") != key or raw.get("template_version", 1) != 1):
+                raise ValueError()
+            skin = {"id": key, "css": "/theme-" + key + ".css"}
+            if theme_asset_path(skin["css"][1:]) is None:
+                raise ValueError()
+            for field, fallback in (("label", key), ("eyebrow", "WORKSPACE"), ("title", "Agents"),
+                                    ("accent", ""), ("mark", "CX"), ("description", "")):
+                value = raw.get(field, fallback)
+                if not isinstance(value, str) or len(value) > 300 or "\0" in value:
+                    raise ValueError()
+                skin[field] = value
+            for field, values, fallback in (
+                    ("layout", ("balanced", "compact", "editorial"), "balanced"),
+                    ("emblemTreatment", ("tile", "stamp", "medallion"), "tile"),
+                    ("cardEdge", ("none", "rule", "spine"), "none"),
+                    ("artMotion", ("none", "hover"), "none")):
+                skin[field] = raw.get(field, fallback)
+                if skin[field] not in values:
+                    raise ValueError()
+            def asset(value):
+                if not isinstance(value, str) or not value.startswith(f"theme-{key}-") or not value.endswith(".svg") or theme_asset_path(value) is None:
+                    raise ValueError()
+                return "/" + value
+            skin["illustration"] = asset(raw["illustration"]) if raw.get("illustration") else None
+            emblems = raw.get("emblems", [])
+            if not isinstance(emblems, list) or len(emblems) > 8:
+                raise ValueError()
+            skin["emblems"] = []
+            for emblem in emblems:
+                if not isinstance(emblem, dict) or not isinstance(emblem.get("label"), str) or len(emblem["label"]) > 80:
+                    raise ValueError()
+                skin["emblems"].append({"src": asset(emblem.get("src")), "label": emblem["label"]})
+            order = raw.get("order", 100)
+            skin["order"] = order if type(order) is int and 0 <= order <= 999 else 100
+            themes.append(skin)
+        except (OSError, ValueError, TypeError, KeyError):
+            unavailable.append(path.name)
+    return {"themes": sorted(themes, key=lambda row: (row["order"], row["label"])), "unavailable": unavailable}
+
+
 class Panel:
     def __init__(self, cli, config, cwd, config_file=None):
         self.cli, self.config, self.cwd = cli, config, cwd
@@ -157,7 +214,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Content-Security-Policy",
                          "default-src 'none'; script-src 'self'; style-src 'self'; "
-                         "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+                         "connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -173,10 +230,12 @@ class PanelHandler(BaseHTTPRequestHandler):
             return
         try:
             url = urlsplit(self.path)
-            theme_asset = url.path[1:] if re.fullmatch(r"/theme-[a-z0-9-]+\.css", url.path) else None
+            if not post and url.path == "/themes.json":
+                self.send_json(200, theme_catalog())
+                return
+            theme_asset = url.path[1:] if re.fullmatch(r"/theme-[a-z0-9-]+\.(css|svg)", url.path) else None
             if theme_asset:
-                file = ASSETS / theme_asset
-                if not file.is_file() or file.resolve().parent != ASSETS.resolve():
+                if theme_asset_path(theme_asset) is None:
                     self.send_json(404, {"error": "Theme not found"})
                     return
             if not post and (url.path in ROUTES or theme_asset):

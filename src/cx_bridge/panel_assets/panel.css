@@ -184,10 +184,12 @@ nav button:hover { color: var(--ink); background: #f0f3f7; }
 #theme-status:empty { display: none; }
 #agents .page-head { align-items: center; margin-bottom: 24px; }
 #agents h1 { font-size: 2.1rem; line-height: 1.2; margin: 6px 0 8px; }
-.celestial-intro { flex: 1; }
-.celestial-intro > .muted { font-size: .88rem; line-height: 1.65; }
+.workspace-intro { flex: 1; }
+.workspace-intro > .muted { font-size: .88rem; line-height: 1.65; }
 #new-agent { margin-top: 15px; }
-.zodiac-chart, .planetary-sigil { display: none; }
+.theme-art { width: var(--hero-art-size); height: auto; max-height: 235px; object-fit: contain; flex: 0 1 var(--hero-art-size); }
+.agent-emblem { width: 100%; height: 100%; object-fit: contain; }
+.has-emblem .agent-monogram { display: none; }
 .agent-monogram { font: 600 15px var(--font); letter-spacing: .02em; }
 .agent-identity { display: flex; align-items: center; gap: 13px; min-width: 0; flex: 1; }
 .agent-identity h2 { font-size: 1rem; line-height: 1.4; overflow-wrap: anywhere; }
@@ -225,6 +227,43 @@ nav button:hover { color: var(--ink); background: #f0f3f7; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Shared surface and composition slots: skin files supply values, not behavior. */
+:root {
+  --surface-inset: #f5f7fa; --surface-toolbar: #edf1f6; --surface-selected: var(--accent-bg);
+  --surface-code: #f0f2f8; --border-strong: #c6cfdb; --input-border: #b8c3d7;
+  --action-hover: #f2f4fa; --focus-ring: #565bd0; --heading-font: var(--font);
+  --card-radius: 9px; --card-shadow: 0 2px 5px #24304405;
+  --hero-art-size: 250px; --emblem-size: 44px;
+  --surface-band: var(--surface-toolbar); --ornament-accent: var(--accent);
+}
+h1, .agent-identity h2 { font-family: var(--heading-font); }
+.card-schedule, .schedule-box, .overview-summary { background: var(--surface-inset); }
+.runner-bar { background: var(--surface-band); }
+.metrics > div { background: var(--surface-band); }
+[data-art-motion="hover"] .theme-art { transition: transform .3s ease; }
+[data-art-motion="hover"] .workspace-head:hover .theme-art { transform: translateY(-3px) rotate(-1deg); }
+@media (prefers-reduced-motion: reduce) {
+  [data-art-motion="hover"] .workspace-head:hover .theme-art { transform: none; }
+}
+.agent-choice[aria-pressed="true"] { background: var(--surface-selected); }
+.command code, .agent-pane textarea, #run-detail { background: var(--surface-code); }
+.button:hover:enabled { background: var(--action-hover); }
+input, select, .agent-pane textarea { border-color: var(--input-border); }
+.team-card { border-radius: var(--card-radius); box-shadow: var(--card-shadow); }
+.agent-portrait { width: var(--emblem-size); height: var(--emblem-size); flex-basis: var(--emblem-size); }
+.agent-choice-identity { display: flex; align-items: center; gap: 9px; }
+.agent-choice .agent-portrait { --emblem-size: 29px; flex-shrink: 0; }
+[data-emblem-treatment="stamp"] .agent-portrait { border: 1px dashed var(--border-strong); border-radius: 5px; padding: 4px; }
+[data-emblem-treatment="medallion"] .agent-portrait { border-radius: 50%; border-color: var(--border-strong); padding: 4px; }
+[data-card-edge="rule"] .team-card { border-top: 3px solid var(--border-strong); }
+[data-card-edge="spine"] .team-card { border-left: 4px solid var(--border-strong); }
+[data-skin-layout="editorial"] .workspace-head { align-items: center; gap: 32px; }
+[data-skin-layout="editorial"] #agents-title { font-size: clamp(2.1rem, 4vw, 3rem); }
+[data-skin-layout="compact"] .theme-art { max-height: 150px; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-visible { outline-color: var(--focus-ring); }
+@media (max-width: 700px) { .theme-art { max-width: 130px; max-height: 130px; flex-basis: 130px; } }
+@media (max-width: 530px) { .theme-art { max-width: 105px; max-height: 105px; flex-basis: 105px; } .workspace-head { gap: 16px; } }
 @media (max-width: 950px) {
   .agent-layout { grid-template-columns: 200px minmax(0, 1fr); gap: 12px; }
   .agent-tabs { gap: 12px; padding: 0 16px; }

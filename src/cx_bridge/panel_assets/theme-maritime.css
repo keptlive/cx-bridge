@@ -1,0 +1,69 @@
+/* Maritime: a clear working chart, with ornament kept outside task semantics. */
+:root {
+  --bg: #f2f0e8;
+  --paper: #fffef9;
+  --ink: #243d4e;
+  --muted: #62717a;
+  --border: #d5d9d5;
+  --accent: #284f66;
+  --accent-bg: #e5edf0;
+  --surface-inset: #f0f3f1;
+  --surface-toolbar: #e6eceb;
+  --surface-band: #edf1ee;
+  --surface-selected: #e4edf0;
+  --surface-code: #edf1ef;
+  --border-strong: #a7b5b7;
+  --input-border: #a3b1b6;
+  --action-hover: #edf2f2;
+  --focus-ring: #896b2f;
+  --heading-font: Georgia, "Times New Roman", serif;
+  --card-radius: 5px;
+  --card-shadow: 0 3px 0 #d7dcda, 0 6px 18px #243d4e06;
+  --hero-art-size: 300px;
+  --emblem-size: 50px;
+  --ornament-accent: #956f35;
+}
+body { background: linear-gradient(90deg, #c8d2d229 1px, transparent 1px) 0 0 / 56px 56px, var(--bg); }
+.topbar { background: #233e50; color: #fffdf3; border-bottom: 3px solid #a58a52; }
+.mark { background: #2c4c60; color: #e8d5a4; border: 1px solid #9a875c; border-radius: 50%; font-size: 21px; }
+.wordmark { letter-spacing: .035em; }
+nav button { color: #d3e0e4; border-radius: 3px; }
+nav button:hover { background: #315368; color: #fffdf3; }
+nav button[aria-current] { background: #36576a; color: #fffdf3; box-shadow: inset 0 -2px #c5aa6d; }
+.topbar .local, .theme-picker { color: #d3e0e4; }
+.theme-picker select { background: #2c4c60; color: #fffdf3; border-color: #78909d; }
+#theme-status { color: #eadbb8; }
+.workspace-head { border-bottom: 1px solid #b7c2c2; padding-bottom: 22px; margin-bottom: 24px; align-items: center; }
+.workspace-intro { min-width: 0; }
+.workspace-intro .eyebrow { color: #7b6335; letter-spacing: .19em; font-size: .65rem; }
+#agents-title { font-weight: 400; font-size: clamp(2.1rem, 3.7vw, 3rem); line-height: 1.1; letter-spacing: -.035em; }
+#agents-title em { color: #3d667b; font-weight: 400; }
+.workspace-intro > .muted { max-width: 490px; }
+.theme-art { max-width: 36%; filter: drop-shadow(0 3px 0 #243d4e08); }
+.eyebrow { letter-spacing: .13em; }
+.runner-bar { border-left: 3px solid #78949c; border-radius: 3px; }
+.metrics > div { background: var(--surface-band); border-radius: 3px; border-bottom: 2px solid #a7b5b7; }
+.metrics strong { font-family: var(--heading-font); font-weight: 400; }
+.button { border-radius: 3px; }
+.button.primary { background: var(--accent); border-color: var(--accent); }
+.button.primary:hover:enabled { background: #1e4055; }
+.team-card { border-top-color: #718e99; }
+.agent-identity h2 { font-weight: 400; font-size: 1.25rem; }
+.agent-portrait { background: #f2f1e5; box-shadow: inset 0 0 0 2px var(--paper); }
+.agent-portrait[data-emblem-variant="1"] { background: #e8eff0; }
+.agent-portrait[data-emblem-variant="2"] { background: #f3eadd; }
+.agent-portrait[data-emblem-variant="3"] { background: #e8eee6; }
+.card-schedule { border: 1px solid #dae1df; border-radius: 3px; }
+.card-history summary { color: #31566b; }
+.card-history summary::marker { color: var(--ornament-accent); }
+.agent-choice:hover { background: #f0f4f3; }
+.agent-choice[aria-pressed="true"] { border-left-color: #517787; }
+.result-links a { color: #31566b; }
+@media (max-width: 700px) {
+  .theme-art { max-width: 130px; }
+  .workspace-head { padding-bottom: 16px; }
+}
+@media (max-width: 530px) {
+  #agents-title { font-size: 2.05rem; }
+  .theme-art { max-width: 105px; }
+}
