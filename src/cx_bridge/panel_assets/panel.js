@@ -9,6 +9,7 @@ const labels = {
   disabled: "Disabled", running: "Running", succeeded: "Succeeded", failed: "Failed",
   timed_out: "Timed out", interrupted: "Interrupted", pending: "Pending",
   delivered: "Delivered", acknowledged: "Acknowledged",
+  ready: "Ready", queued: "Queued", scheduled: "Scheduled",
 };
 const state = {
   view: "agents", job: null, activityRequest: 0, previousActivity: "",

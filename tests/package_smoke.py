@@ -109,6 +109,28 @@ def main():
         failed = call("run", "--workspace", "project", "--json", "MALFORMED_ITEM", expected=1)
         if failed["job"]["status"] != "failed" or failed["job"]["session"] != "salvaged-session":
             raise RuntimeError("Malformed output was not handled safely")
+
+        config["targets"]["codex"]["command"] = [str(python), str(Path(__file__).with_name("fake_connector_cli.py").resolve()), "codex"]
+        file.write_text(json.dumps(config), encoding="utf-8")
+        models = call("agents", "models", "--to", "codex", "-C", str(root))
+        if models[0]["id"] != "fixture-terra":
+            raise RuntimeError("Installed model discovery failed")
+        definition = root / "agent.json"
+        definition.write_text(json.dumps({"name":"Wheel agent", "target":"codex", "model":"fixture-terra",
+                                          "cwd":str(root), "markdown":"Read the fixture task."}), encoding="utf-8")
+        agent = call("agents", "save", str(definition))
+        definition.write_text(json.dumps({"agent_id":agent["id"], "name":"Wheel task", "markdown":"Report wheel status."}), encoding="utf-8")
+        task = call("agents", "task", str(definition))
+        definition.write_text(json.dumps({"task_id":task["id"], "kind":"folder", "source":str(root), "pattern":"*.md", "enabled":False}), encoding="utf-8")
+        call("agents", "trigger", str(definition))
+        if len(call("agents", "list")["agents"]) != 1:
+            raise RuntimeError("Installed agent library failed")
+        subprocess.run([str(python), "-c", "from importlib.resources import files; from cx_bridge import cli; from cx_bridge.agents import AgentLibrary; import sys; "
+                        "assets=files('cx_bridge').joinpath('panel_assets'); "
+                        "assert all(assets.joinpath(n).is_file() for n in ('index.html','panel.css','panel.js','agents.js')); "
+                        "lib=AgentLibrary(cli,sys.argv[1]); run=lib.queue_run(sys.argv[2]); lib.execute_next(); "
+                        "assert lib.run_detail(run['id'])['state']=='succeeded'", str(file), task["id"]],
+                       cwd=root, env=env, check=True, capture_output=True, timeout=20)
         print(
             json.dumps(
                 {
@@ -116,6 +138,7 @@ def main():
                     "package_version": version,
                     "wheel_install": "passed",
                     "console_3way_handoff_resume_hook_failure": "passed",
+                    "named_agents_triggers_packaged_panel_assets": "passed",
                 }
             )
         )

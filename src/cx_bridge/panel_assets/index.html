@@ -22,7 +22,7 @@
   <main>
     <section id="agents" aria-labelledby="agents-title">
       <div class="page-head">
-        <div><p class="eyebrow">YOUR AGENT WORKSPACE</p><h1 id="agents-title">See what your team is doing.</h1><p class="muted">Ask Claude or Codex to build and schedule your agents. Follow their work here.</p></div>
+        <div><p class="eyebrow">A LITTLE TEAM. A LOT OF POSSIBILITIES.</p><h1 id="agents-title">Good things are in motion<span class="sun-dot" aria-hidden="true">✳</span></h1><p class="muted">Ask Claude or Codex to build your team. Here’s where you watch it grow.</p></div>
         <button type="button" class="button" id="new-agent">+ Create manually</button>
       </div>
       <div class="runner-bar"><span id="runner-status" role="status">Checking background runner…</span><span class="muted">Scheduled tasks run automatically while this computer is awake.</span><button type="button" class="button small" id="runner-toggle">Start runner</button><button type="button" class="button small" id="reload-library">Reload</button></div>
@@ -58,6 +58,15 @@
                 <div class="schedule-box"><label class="check"><input id="task-enabled" type="checkbox"> Run automatically on a schedule</label><div class="form-grid"><label>First run · your local time<input id="task-next" type="datetime-local"></label><label>Repeat<select id="task-interval"><option value="0">Once</option><option value="3600">Every hour</option><option value="86400">Every 24 hours</option><option value="604800">Every 7 days</option></select></label></div><p class="muted">Runs in the background without waiting for you to return to Claude. After restarting your computer, reopen this panel or start the runner.</p></div>
                 <div class="form-footer"><button type="button" class="button" id="run-task" disabled>Run saved task now</button><button type="submit" class="button primary" id="save-task">Save task</button></div>
               </form>
+              <section class="trigger-section" aria-labelledby="trigger-title"><h3 id="trigger-title">When something happens</h3><p class="muted">Attach a folder watch or a configured MCP poller. New events wake this task; idle polling uses no model tokens.</p><div id="trigger-list"></div>
+                <form id="trigger-form"><div class="form-grid"><label>Trigger type<select id="trigger-kind"><option value="folder">File arrives in a folder</option><option value="mcp">New item from an MCP source</option></select></label><label>Check every · seconds<input id="trigger-seconds" type="number" min="30" max="3600" value="60" required></label></div>
+                  <label id="trigger-folder-label">Folder inside this agent’s workspace<input id="trigger-folder" placeholder="transcripts" value="transcripts"></label>
+                  <label id="trigger-mcp-label" hidden>MCP poll source<select id="trigger-source"><option value="">Select a configured source</option></select></label>
+                  <label id="trigger-pattern-label">File pattern<input id="trigger-pattern" value="*.md" placeholder="*.md"></label>
+                  <p id="trigger-help" class="muted">The first check records existing files. New or changed files trigger after they settle.</p>
+                  <button type="submit" class="button" id="attach-trigger" disabled>Attach & enable trigger</button>
+                </form>
+              </section>
             </div>
           </div>
           <div id="agent-outputs" class="agent-pane" hidden><p class="muted">Every run keeps its model, instructions, final response, and generated files.</p><div id="run-list"></div><div id="run-detail" hidden></div></div>

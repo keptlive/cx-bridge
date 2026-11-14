@@ -12,6 +12,14 @@ function agentTab(name) {
   }
 }
 
+function portrait(agent) {
+  const face = node("span", "", "agent-portrait");
+  face.setAttribute("aria-hidden", "true");
+  face.classList.add("portrait-" + (parseInt(agent.id.slice(0, 2), 16) % 4));
+  face.append(node("span", "", "portrait-eyes"), node("span", "", "portrait-smile"));
+  return face;
+}
+
 function canNavigate() {
   if (libraryState.busy) return false;
   if (!libraryState.dirty) return true;
@@ -26,16 +34,18 @@ function showManagement() {
 
 function renderCards() {
   const data = libraryState.data;
-  const fingerprint = JSON.stringify(data.agents.map((a) => [a, data.runs.filter((r) => r.agent_id === a.id)]));
+  const fingerprint = JSON.stringify(data.agents.map((a) => [a, data.runs.filter((r) => r.agent_id === a.id), (data.triggers || []).filter((t) => t.agent_id === a.id)]));
   if (fingerprint === libraryState.cardsFingerprint) return;
   libraryState.cardsFingerprint = fingerprint;
   const expanded = new Set([...byId("agent-cards").querySelectorAll("details[open]")].map((d) => d.dataset.run));
   const cards = data.agents.map((agent) => {
     const card = node("article", "", "card team-card");
+    card.classList.add("card-color-" + (parseInt(agent.id.slice(0, 2), 16) % 4));
     const runs = data.runs.filter((r) => r.agent_id === agent.id);
     const heading = node("div", "", "entry-head");
     const title = node("div"); title.append(node("h2", agent.name), node("p", agent.model + " · " + agent.target, "meta"));
-    heading.append(title, status(runs[0]?.state || "ready"));
+    const identity = node("div", "", "agent-identity"); identity.append(portrait(agent), title);
+    heading.append(identity, status(runs[0]?.state || "ready"));
     const schedule = node("div", "", "card-schedule");
     schedule.append(node("p", "TASKS & SCHEDULE", "eyebrow"));
     if (!agent.tasks.length) schedule.append(node("p", "No tasks yet. Ask Claude or Codex to define one.", "muted"));
@@ -43,6 +53,12 @@ function renderCards() {
       const row = node("div", "", "card-task");
       const copy = node("div");
       copy.append(node("strong", task.name), node("p", task.enabled ? "Next: " + formatTime(task.next_run) + " · " + ({0:"Once",3600:"Hourly",86400:"Every 24h",604800:"Every 7d"}[task.interval]) : "On demand · schedule off", "meta"));
+      for (const trigger of (data.triggers || []).filter((t) => t.task_id === task.id)) {
+        const sourceLabel = trigger.kind === "folder" ? trigger.pattern + " in " + trigger.source.split(/[\\/]/).filter(Boolean).pop() : trigger.source;
+        const sourceLine = node("p", (trigger.enabled ? "Watching · " : "Paused · ") + sourceLabel + " · every " + trigger.poll_seconds + "s", "meta");
+        sourceLine.title = trigger.source; copy.append(sourceLine);
+        copy.append(node("p", trigger.error || (trigger.last_poll ? "Last checked " + formatTime(trigger.last_poll) + (trigger.pending ? " · " + trigger.pending + " waiting" : "") : "Waiting for first check"), trigger.error ? "notice error" : "meta"));
+      }
       if (task.file_error || task.schedule_error) copy.append(node("p", task.file_error || task.schedule_error, "notice error"));
       const run = node("button", "Run now", "button small"); run.type = "button";
       run.disabled = runs.some((r) => ["running", "queued"].includes(r.state));
@@ -69,7 +85,7 @@ function renderCards() {
           if (detail.report?.links) for (const link of detail.report.links) {
             const a = node("a", link.label, "button small"); a.href = link.url; a.target = "_blank"; a.rel = "noopener noreferrer"; result.append(a);
           }
-          result.append(node("pre", detail.result || "Waiting for the agent…", "result-text"));
+          result.append(node("pre", displayResponse(detail) || "Waiting for the agent…", "result-text"));
           if (detail.files.length) result.append(node("p", "Files: " + detail.files.map((f) => f.path).join(", "), "meta"));
           const inspect = node("button", "Open files & exact inputs", "button small"); inspect.type = "button";
           inspect.addEventListener("click", () => { if (canNavigate()) { openAgent(agent); showManagement(); agentTab("outputs"); openRun(run.id); } });
@@ -91,6 +107,10 @@ function renderCards() {
     cards.push(empty);
   }
   byId("agent-cards").replaceChildren(...cards);
+}
+
+function displayResponse(run) {
+  return run.report ? run.result.replace(/^```cx-report\s*\n[\s\S]*?\n```\s*$/gm, "").trim() : run.result;
 }
 
 function setDirty() {
@@ -198,6 +218,23 @@ function renderOverview() {
   container.replaceChildren(head, tasks, definition, context);
 }
 
+function renderTriggers() {
+  byId("attach-trigger").disabled = !libraryState.task || libraryState.dirty;
+  items(byId("trigger-list"), (libraryState.data.triggers || []).filter((t) => t.task_id === libraryState.task?.id), (trigger) => {
+    const row = node("article", "", "overview-task");
+    row.append(node("strong", (trigger.kind === "folder" ? "Folder · " : "MCP · ") + trigger.source),
+      node("p", (trigger.enabled ? "Enabled" : "Paused") + " · every " + trigger.poll_seconds + " seconds · " + (trigger.last_poll ? "Last checked " + formatTime(trigger.last_poll) : "First check pending"), "meta"));
+    if (trigger.error) row.append(node("p", trigger.error, "notice error"));
+    const toggle = node("button", trigger.enabled ? "Pause trigger" : "Enable trigger", "button small"); toggle.type = "button";
+    toggle.addEventListener("click", () => libraryAction(toggle, async () => {
+      await request("/api/library/trigger", {id: trigger.id, revision: trigger.revision, task_id: trigger.task_id,
+        kind: trigger.kind, source: trigger.source, pattern: trigger.pattern, poll_seconds: trigger.poll_seconds, enabled: !trigger.enabled});
+      await refreshLibrary(); notice("library-notice", "Trigger updated.");
+    }));
+    row.append(toggle); return row;
+  }, "No event triggers attached. Save a task before adding one.");
+}
+
 function renderRuns() {
   const runs = libraryState.data.runs.filter((run) => run.agent_id === libraryState.agent?.id);
   const fingerprint = JSON.stringify([runs, libraryState.run]);
@@ -226,6 +263,7 @@ async function refreshLibrary() {
   renderRuns();
   renderOverview();
   renderCards();
+  renderTriggers();
   if (libraryState.run && !byId("agent-outputs").hidden) await openRun(libraryState.run, false);
 }
 
@@ -300,6 +338,7 @@ function openTask(task) {
   byId("task-next").required = Boolean(task?.enabled);
   byId("run-task").disabled = !task;
   byId("save-task").textContent = task?.enabled ? "Save & enable schedule" : "Save task";
+  renderTriggers();
   notice("library-notice", task?.file_error || task?.schedule_error || "", Boolean(task?.file_error || task?.schedule_error));
 }
 
@@ -329,7 +368,7 @@ async function openRun(id, explicit = true) {
     }
     const response = node("details");
     response.open = !run.report;
-    response.append(node("summary", "Final response · RESULT.md"), node("pre", run.result || "Waiting for a response…", "result-text"));
+    response.append(node("summary", "Final response · RESULT.md"), node("pre", displayResponse(run) || "Waiting for a response…", "result-text"));
     if (run.result_truncated) response.append(node("p", "Preview truncated. Download RESULT.md for the complete response.", "muted"));
     children.push(response, node("h3", "Output files"));
     const files = node("div", "", "output-files");
@@ -358,12 +397,12 @@ async function openRun(id, explicit = true) {
     for (const file of run.inputs) inputs.append(node("h3", file.name), node("pre", file.text, "result-text"));
     children.push(inputs);
     container.replaceChildren(...children);
-    if (explicit) container.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (explicit) container.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   } catch (error) { notice("library-notice", error.message, true); }
 }
 
 async function startAgents() {
-  for (const button of document.querySelectorAll("[data-agent-tab]")) button.addEventListener("click", () => agentTab(button.dataset.agentTab));
+  for (const button of document.querySelectorAll("[data-agent-tab]")) button.addEventListener("click", () => { if (canNavigate()) agentTab(button.dataset.agentTab); });
   for (const form of ["agent-form", "task-form"]) byId(form).addEventListener("input", setDirty);
   byId("new-agent").addEventListener("click", () => { if (canNavigate()) { openAgent(); showManagement(); byId("worker-name").focus(); } });
   byId("close-management").addEventListener("click", () => { if (canNavigate()) { byId("agent-management").hidden = true; byId("agent-cards").hidden = false; } });
@@ -420,11 +459,31 @@ async function startAgents() {
     await refreshLibrary(); agentTab("outputs"); await openRun(run.id);
     notice("library-notice", "Task queued. You can close this panel while the runner works.");
   }));
+  byId("trigger-kind").addEventListener("change", () => {
+    const mcp = byId("trigger-kind").value === "mcp";
+    byId("trigger-folder-label").hidden = mcp;
+    byId("trigger-pattern-label").hidden = mcp;
+    byId("trigger-mcp-label").hidden = !mcp;
+    byId("trigger-help").textContent = mcp ? "Ask Claude or Codex to configure a read-only MCP poll source with the desired Jira project or Slack channel filter. Existing items are baselined; new IDs trigger the task." : "The first check records existing files. New or changed files trigger after they settle.";
+  });
+  byId("trigger-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!libraryState.task || libraryState.dirty) return;
+    const data = { task_id: libraryState.task.id, kind: byId("trigger-kind").value,
+      source: byId("trigger-kind").value === "folder" ? byId("trigger-folder").value : byId("trigger-source").value,
+      pattern: byId("trigger-pattern").value, poll_seconds: Number(byId("trigger-seconds").value), enabled: true };
+    libraryAction(event.submitter, async () => {
+      await request("/api/library/trigger", data); await refreshLibrary();
+      notice("library-notice", "Trigger attached. The first poll records a baseline; new items will wake this task.");
+    });
+  });
   try {
     const settings = await request("/api/settings");
     byId("worker-cwd").value = settings.cwd;
     for (const target of settings.targets.filter((target) => target.kind === "codex")) byId("worker-target").add(new Option(target.name, target.name));
     await refreshLibrary();
+    const sources = await request("/api/library/sources");
+    for (const source of sources.sources) byId("trigger-source").add(new Option(source.label, source.id));
     openAgent(libraryState.data.agents[0] || null);
     agentTab("overview");
   } catch (error) { notice("library-notice", error.message, true); }

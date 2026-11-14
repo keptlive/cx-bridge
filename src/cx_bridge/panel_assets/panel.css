@@ -165,6 +165,84 @@ details h3 { margin-top: 8px; font-size: .84rem; }
 .empty-team { padding: 28px; display: grid; gap: 18px; grid-column: 1 / -1; }
 .management-heading { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 14px; }
 @media (max-width: 800px) { .agent-card-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* A small, cheerful studio: warm paper, ink, soft color, and expressive companions. */
+:root {
+  --bg: #fcf7ee; --paper: #fffef9; --ink: #352c46; --muted: #70657a;
+  --border: #e5dcca; --accent: #67429b; --accent-bg: #efe6fa;
+}
+body { background-image: radial-gradient(#ddcfb7 0.65px, transparent 0.65px); background-size: 18px 18px; }
+.topbar { background: #fffdf6; color: var(--ink); border-bottom: 1px solid var(--border); }
+.mark { background: #ded0f4; color: #493064; border-color: #ad94d0; transform: rotate(-7deg); border-radius: 11px; }
+nav { align-items: center; }
+nav button { color: var(--muted); border: 0; border-radius: 24px; padding: 8px 17px; transition: background .18s ease, color .18s ease, transform .18s ease; }
+nav button[aria-current] { background: var(--accent-bg); color: var(--accent); }
+nav button:hover { background: #f2eddf; transform: translateY(-1px); }
+.local { color: var(--muted); }
+main { padding-top: 38px; }
+#agents h1 { font-size: clamp(2rem, 4vw, 3rem); font-weight: 750; line-height: 1.18; letter-spacing: -.055em; }
+#agents .page-head { margin-bottom: 30px; }
+.sun-dot { display: inline-block; color: #ac6915; margin-left: 10px; font-size: .82em; vertical-align: 3px; animation: sun-arrival .7s cubic-bezier(.2,.8,.2,1) both; }
+.eyebrow { letter-spacing: .14em; font-size: .66rem; }
+.runner-bar { background: #f0eddf; border: 0; border-radius: 14px; padding: 12px 16px; }
+.metrics > div { border-radius: 15px; background: #fffdf7; }
+.metrics strong { font-weight: 650; }
+.metrics > div:nth-child(1) { border-bottom: 3px solid #c9b1e9; }
+.metrics > div:nth-child(2) { border-bottom: 3px solid #e5bf6b; }
+.metrics > div:nth-child(3) { border-bottom: 3px solid #8fc8bb; }
+.button { border-color: #d8cbb9; border-radius: 10px; transition: transform .18s ease, background .18s ease, box-shadow .18s ease; }
+.button:hover:enabled { background: #f6f0e4; transform: translateY(-2px); box-shadow: 0 3px 0 #e7ddcd; }
+.button:active:enabled { transform: translateY(0); box-shadow: none; }
+.button.primary:hover:enabled { background: #53317f; }
+.card { border-radius: 18px; }
+.team-card { border-radius: 22px; padding: 24px; border: 1px solid #e0d2be; box-shadow: 0 5px 0 #e9dfd0; transition: box-shadow .24s ease, border-color .24s ease; }
+.team-card:hover { border-color: #cbb994; box-shadow: 0 7px 0 #e3d6c2; }
+.team-card > *, .card-task > div { min-width: 0; overflow-wrap: anywhere; }
+.agent-identity { display: flex; align-items: center; gap: 15px; min-width: 0; }
+.agent-identity h2 { overflow-wrap: anywhere; }
+.agent-portrait { display: inline-block; position: relative; width: 55px; height: 57px; flex: 0 0 55px; border: 2px solid #433c4d; border-radius: 20px 22px 18px 18px; background: #d8c5f5; transform: rotate(-5deg); box-shadow: 3px 3px 0 #47394c18; transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+.agent-portrait::before { content: ""; position: absolute; width: 13px; height: 9px; border: 2px solid #433c4d; border-bottom: 0; border-radius: 10px 10px 0 0; left: 18px; top: -10px; background: inherit; }
+.portrait-eyes { position: absolute; left: 15px; top: 21px; width: 5px; height: 7px; border-radius: 50%; background: #433c4d; box-shadow: 16px 0 #433c4d; }
+.portrait-smile { position: absolute; left: 22px; top: 32px; width: 10px; height: 6px; border: 2px solid #433c4d; border-top: 0; border-radius: 0 0 9px 9px; }
+.portrait-1 { background: #f2ca73; border-radius: 24px 24px 16px 16px; transform: rotate(5deg); }
+.portrait-2 { background: #a9d5c6; border-radius: 16px 25px 20px 22px; }
+.portrait-3 { background: #efb7b2; transform: rotate(4deg); }
+.team-card:hover .agent-portrait { transform: rotate(0deg) translateY(-3px); }
+.card-schedule { background: #f4eefb; border-radius: 14px; padding: 17px; }
+.card-color-1 .card-schedule { background: #fbf1d6; }
+.card-color-2 .card-schedule { background: #eaf4ee; }
+.card-color-3 .card-schedule { background: #fbecea; }
+.card-history summary { color: #594273; font-weight: 550; }
+.status { border-radius: 7px; padding: 3px 8px; font-weight: 600; }
+.status[data-state="ready"] { background: #f4eddb; color: #72592c; }
+.status[data-state="succeeded"] { background: #e5f2e9; color: #276144; }
+.profile > h3, .schedule-box, .overview-summary { background: #f5efe6; }
+.agent-choice[aria-pressed="true"] { background: var(--accent-bg); }
+.agent-pane textarea, #run-detail { background: #fffdf7; }
+input, select, .agent-pane textarea { border-color: #c8bbaa; }
+.trigger-section { margin-top: 28px; border-top: 1px solid var(--border); padding-top: 24px; }
+.trigger-section > p { font-size: .8rem; margin-top: 8px; }
+.trigger-section form { margin-top: 18px; }
+.trigger-section .button { justify-self: start; }
+#agent-cards, #agent-management, .agent-pane { animation: pane-arrival .28s cubic-bezier(.2,.8,.2,1) both; }
+details[open] > .card-run-result, details[open] > .result-text { animation: pane-arrival .22s ease both; }
+@keyframes pane-arrival { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes sun-arrival { from { opacity: 0; transform: rotate(-90deg) scale(.6); } to { opacity: 1; transform: rotate(0deg) scale(1); } }
+@supports (interpolate-size: allow-keywords) {
+  details { interpolate-size: allow-keywords; }
+  details::details-content { overflow: clip; block-size: 0; opacity: 0; transition: block-size .25s ease, opacity .2s ease, content-visibility .25s allow-discrete; }
+  details[open]::details-content { block-size: auto; opacity: 1; }
+}
+@media (max-width: 700px) {
+  .team-card { padding: 18px; }
+  .agent-identity { gap: 12px; }
+  .agent-portrait { transform: scale(.9) rotate(-5deg); }
+  .agent-tabs { flex-wrap: wrap; gap: 4px 16px; }
+  nav button { padding: 7px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
 @media (max-width: 950px) {
   .agent-layout { grid-template-columns: 200px minmax(0, 1fr); gap: 12px; }
   .agent-tabs { gap: 12px; padding: 0 16px; }

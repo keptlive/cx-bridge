@@ -7,12 +7,17 @@ history. Run details retain exact Markdown inputs, a final response, generated
 files, and optional agent-written summaries and ticket links. Manual creation,
 editing, and schedule controls remain under Create manually and Manage agent.
 
-The existing navy/indigo palette, system fonts, local-only navigation and
-zero-dependency HTML/CSS/JavaScript implementation are retained. Cards use a
+Following the requested whimsical direction, warm paper, purple ink, pastel
+cards, and small CSS character portraits replace the original navy palette.
+System fonts, local-only navigation and the zero-dependency HTML/CSS/JavaScript
+implementation are retained. Cards use a
 two-column desktop grid and stack on narrow screens. Status labels carry text,
 not just color; all controls have labels and visible keyboard focus. Model
 choices come from the connected client, with visible loading and error states.
 Background refresh updates observations without replacing unsaved form edits.
+Short entrance transitions, gentle card/portrait hover responses, and expandable
+run details add motion without continuous animation. Reduced-motion preferences
+disable animations, transitions, and programmatic smooth scrolling.
 
 ## Preservation baseline
 
