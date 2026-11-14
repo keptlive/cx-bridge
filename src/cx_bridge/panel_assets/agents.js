@@ -15,8 +15,9 @@ function agentTab(name) {
 function portrait(agent) {
   const face = node("span", "", "agent-portrait");
   face.setAttribute("aria-hidden", "true");
-  face.classList.add("portrait-" + (parseInt(agent.id.slice(0, 2), 16) % 4));
-  face.append(node("span", "", "portrait-eyes"), node("span", "", "portrait-smile"));
+  const motif = parseInt(agent.id.slice(-2), 16) % 4;
+  face.classList.add("portrait-" + motif);
+  face.append(node("span", ["☉", "☽", "♄", "✧"][motif], "planetary-sigil"));
   return face;
 }
 

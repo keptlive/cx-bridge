@@ -7,17 +7,39 @@ history. Run details retain exact Markdown inputs, a final response, generated
 files, and optional agent-written summaries and ticket links. Manual creation,
 editing, and schedule controls remain under Create manually and Manage agent.
 
-Following the requested whimsical direction, warm paper, purple ink, pastel
-cards, and small CSS character portraits replace the original navy palette.
+The current direction is an astrological observatory: midnight-blue surroundings,
+ivory agent cards, antique-gold linework, serif headings, and engraved planetary
+symbols. A compact zodiac chart provides a moment of delight without changing
+the meaning of tasks or status. These motifs are decorative, not a live horoscope
+or astronomical reading; agents are not assigned real zodiac signs.
 System fonts, local-only navigation and the zero-dependency HTML/CSS/JavaScript
 implementation are retained. Cards use a
 two-column desktop grid and stack on narrow screens. Status labels carry text,
 not just color; all controls have labels and visible keyboard focus. Model
 choices come from the connected client, with visible loading and error states.
 Background refresh updates observations without replacing unsaved form edits.
-Short entrance transitions, gentle card/portrait hover responses, and expandable
+Short entrance transitions, gentle sigil/chart hover responses, and expandable
 run details add motion without continuous animation. Reduced-motion preferences
 disable animations, transitions, and programmatic smooth scrolling.
+
+## Refinement brief — November 13, 2026
+
+Audience: people who ask Claude or Codex to build and schedule agents, then visit
+the panel to inspect work. Success remains finding an agent, its schedule, and a
+past output quickly. Preserve every navigation path and control from the card
+workspace; change visual presentation only.
+
+Thesis: an intimate celestial observatory whose engraved details bring quiet
+delight while readable ivory charts keep agent work grounded and inspectable.
+
+Use Georgia for display/card headings, the existing system sans for controls and
+metadata, and monospace for literal Markdown. Midnight #111c2c is the surrounding
+surface; ivory #fffcf5 is the reading surface; gold #c5a777 marks celestial details.
+Gold is not a status signal. Success, pending and failure retain explicit text.
+The astrological wheel and planetary seals are native SVG/CSS/text, with no
+remote assets, new dependencies or model calls. On narrow screens the chart
+shrinks to a secondary ornament while names, task controls and output folds
+retain their order. Reduced motion removes entrance/hover animation.
 
 ## Preservation baseline
 
