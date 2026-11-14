@@ -37,6 +37,11 @@ def _agent_schemas():
          {"task_id": string}, ["task_id"]),
         ("bridge_agent_result", "Read a named worker run, exact Markdown input snapshots, final report, and generated file inventory.",
          {"run_id": string}, ["run_id"]),
+        ("bridge_poll_sources", "List locally configured read-only MCP poll sources for event triggers. No inference or credentials.", {}, []),
+        ("bridge_trigger_save", "Attach a user-requested folder watch or MCP poll source to a task. First poll baselines existing items; new items trigger automatically. Enabling requires --allow-schedule.",
+         {"id": string, "revision": string, "task_id": string, "kind": {"type": "string", "enum": ["folder", "mcp"]},
+          "source": string, "pattern": string, "enabled": {"type": "boolean"}, "poll_seconds": {"type": "integer", "minimum": 30, "maximum": 3600}},
+         ["task_id", "kind", "source"]),
     ]
     return [{"name": name, "description": description, "inputSchema": {"type": "object", "properties": properties,
              "required": required, "additionalProperties": False}} for name, description, properties, required in definitions]
@@ -269,6 +274,13 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments, 
             return False, {"models": library.models(arguments["target"], arguments["cwd"])}
         if name == "bridge_agents":
             return False, library.overview()
+        if name == "bridge_poll_sources":
+            return False, {"sources": library.triggers().source_names()}
+        if name == "bridge_trigger_save":
+            result = library.triggers().save(arguments, allow_write=allow_write, allow_schedule=allow_schedule)
+            if result["enabled"]:
+                library.start_worker()
+            return False, result
         if name == "bridge_agent_save":
             return False, library.save_agent(arguments, allow_write=allow_write)
         if name == "bridge_task_save":

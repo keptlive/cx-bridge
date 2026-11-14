@@ -78,6 +78,8 @@ class Panel:
             return self.activity(query)
         if route == "/api/library":
             return self.library().overview()
+        if route == "/api/library/sources":
+            return {"sources": self.library().triggers().source_names()}
         if route == "/api/library/result":
             return self.library().run_detail(query.get("id", [None])[0])
         if route == "/api/library/output":
@@ -102,6 +104,11 @@ class Panel:
             if route == "/api/library/run":
                 library.start_worker()
                 return library.queue_run(payload.get("task_id"))
+            if route == "/api/library/trigger":
+                result = library.triggers().save(payload)
+                if result["enabled"]:
+                    library.start_worker()
+                return result
             if route == "/api/scheduler":
                 if payload.get("action") == "start":
                     return library.start_worker()
@@ -211,7 +218,9 @@ def run_panel(cli, cfg, args):
         server.panel = Panel(cli, cfg, cwd, args.config)
         library = server.panel.library()
         overview = library.overview()
-        if any(t["enabled"] for a in overview["agents"] for t in a["tasks"]) or any(r["state"] == "queued" for r in overview["runs"]):
+        if (any(t["enabled"] for a in overview["agents"] for t in a["tasks"])
+                or any(t["enabled"] for t in overview["triggers"])
+                or any(r["state"] == "queued" for r in overview["runs"])):
             library.start_worker()
         print(f"CX Bridge control panel: http://127.0.0.1:{server.server_port}", flush=True)
         try:

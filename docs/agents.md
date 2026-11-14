@@ -23,6 +23,9 @@ to invent recurring work. No changes to Claude's own model or account are made.
 
 Tools:
 
+For file arrivals and new Jira/Slack items, see [event triggers](triggers.md).
+Polls do not consume model tokens; only new events launch a worker task.
+
 | Tool | Purpose |
 | --- | --- |
 | `bridge_models` | Read the chosen Codex profile's models and effort choices |

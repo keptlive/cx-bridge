@@ -102,6 +102,17 @@ class AgentTests(BridgeTestCase):
             with self.assertRaises(cli.BridgeError):
                 self.library.output_file(run["id"], invalid)
 
+    def test_report_fields_survive_real_fixture_execution(self):
+        self.cfg["targets"]["codex"]["env"] = {"FAKE_FINAL_RESPONSE": 'Done.\n```cx-report\n{"summary":"Filed fixture issue","links":[{"label":"CX-42","url":"https://jira.example/browse/CX-42"}]}\n```'}
+        self.save()
+        task = self.task(self.agent())
+        run = self.library.queue_run(task["id"])
+        self.library.execute_next()
+        detail = self.library.run_detail(run["id"])
+        self.assertEqual(detail["state"], "succeeded")
+        self.assertEqual(detail["report"]["summary"], "Filed fixture issue")
+        self.assertEqual(detail["report"]["links"][0]["label"], "CX-42")
+
     def test_queue_is_atomic_and_never_overlaps_one_agent(self):
         task = self.task(self.agent())
         def queue():

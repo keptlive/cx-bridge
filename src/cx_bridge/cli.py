@@ -1637,7 +1637,8 @@ def parser():
     models = agent_sub.add_parser("models")
     models.add_argument("--to", dest="target")
     models.add_argument("-C", "--cwd", default=str(Path.cwd()))
-    for action in ("save", "task"):
+    agent_sub.add_parser("sources")
+    for action in ("save", "task", "trigger"):
         command = agent_sub.add_parser(action)
         command.add_argument("file", type=Path, help="JSON definition; Markdown text is stored as a visible .md file")
     for action in ("run", "result"):
@@ -1682,13 +1683,15 @@ def main(argv=None):
                 value = library.overview()
             elif args.agent_action == "models":
                 value = library.models(args.target or cfg["default_target"], args.cwd)
-            elif args.agent_action in ("save", "task"):
+            elif args.agent_action == "sources":
+                value = {"sources": library.triggers().source_names()}
+            elif args.agent_action in ("save", "task", "trigger"):
                 from .agents import read_text
                 definition = json.loads(read_text(args.file))
                 if not isinstance(definition, dict):
                     raise BridgeError("Agent/task definition must be a JSON object")
-                value = library.save_agent(definition) if args.agent_action == "save" else library.save_task(definition)
-                if args.agent_action == "task" and value["enabled"]:
+                value = {"save": library.save_agent, "task": library.save_task, "trigger": library.triggers().save}[args.agent_action](definition)
+                if args.agent_action in ("task", "trigger") and value["enabled"]:
                     library.start_worker()
             elif args.agent_action == "run":
                 library.start_worker()

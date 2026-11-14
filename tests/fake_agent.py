@@ -100,7 +100,7 @@ elif "resume" in args:
 if kind == "codex":
     sid = session_override or "codex-session"
     emit({"type": "thread.started", "thread_id": sid})
-    emit({"type": "item.completed", "item": {"type": "agent_message", "text": "answer\n" + prompt.split("TASK:\n")[-1]}})
+    emit({"type": "item.completed", "item": {"type": "agent_message", "text": os.environ.get("FAKE_FINAL_RESPONSE", "answer\n" + prompt.split("TASK:\n")[-1])}})
     if "NO_TERMINAL" not in prompt:
         emit({"type": "turn.failed" if "FAIL" in prompt else "turn.completed"})
 elif kind == "agy":
