@@ -11,7 +11,7 @@ const labels = {
   delivered: "Delivered", acknowledged: "Acknowledged",
 };
 const state = {
-  view: "activity", job: null, activityRequest: 0, previousActivity: "",
+  view: "agents", job: null, activityRequest: 0, previousActivity: "",
   scanRequest: 0, scanned: false, scanning: false, installing: false,
   package: null, report: null, fileRequest: 0,
 };
@@ -315,7 +315,7 @@ function showView(view) {
     else button.removeAttribute("aria-current");
   }
   if (view === "activity") refreshActivity();
-  else if (!state.scanned) scanConnectors();
+  else if (view === "connectors" && !state.scanned) scanConnectors();
 }
 
 async function start() {

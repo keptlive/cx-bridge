@@ -7,18 +7,64 @@
   <title>CX Bridge Control Panel</title>
   <link rel="stylesheet" href="/panel.css">
   <script defer src="/panel.js"></script>
+  <script defer src="/agents.js"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="wordmark"><span aria-hidden="true" class="mark">CX</span> <strong>CX Bridge</strong></div>
     <nav aria-label="Control panel">
-      <button type="button" data-view="activity" aria-current="page">Activity</button>
+      <button type="button" data-view="agents" aria-current="page">Agents</button>
+      <button type="button" data-view="activity">Activity</button>
       <button type="button" data-view="connectors">Connectors</button>
     </nav>
     <span class="local">Local control panel</span>
   </header>
   <main>
-    <section id="activity" aria-labelledby="activity-title">
+    <section id="agents" aria-labelledby="agents-title">
+      <div class="page-head">
+        <div><p class="eyebrow">YOUR AGENT WORKSPACE</p><h1 id="agents-title">See what your team is doing.</h1><p class="muted">Ask Claude or Codex to build and schedule your agents. Follow their work here.</p></div>
+        <button type="button" class="button" id="new-agent">+ Create manually</button>
+      </div>
+      <div class="runner-bar"><span id="runner-status" role="status">Checking background runner…</span><span class="muted">Scheduled tasks run automatically while this computer is awake.</span><button type="button" class="button small" id="runner-toggle">Start runner</button><button type="button" class="button small" id="reload-library">Reload</button></div>
+      <p id="library-notice" class="notice" role="status" aria-live="polite"></p>
+      <div class="metrics" aria-label="Agent overview"><div><span>Agents</span><strong id="team-count">0</strong></div><div><span>Scheduled tasks</span><strong id="scheduled-count">0</strong></div><div><span>Running or queued</span><strong id="active-run-count">0</strong></div></div>
+      <div id="agent-cards" class="agent-card-grid" aria-label="Agent cards"></div>
+      <div id="agent-management" hidden><div class="management-heading"><h2>Manage agent</h2><button type="button" class="button" id="close-management">Back to agent cards</button></div><div class="agent-layout">
+        <aside class="card agent-sidebar" aria-label="Your agents"><div class="card-head"><h2>Your agents</h2><span id="agent-count" class="muted">0</span></div><div id="agent-list"></div><div class="sidebar-note"><strong>Claude delegates. Your agents work.</strong><p>Name a Terra agent or choose another model reported by your Codex client.</p><details><summary>Connect from Claude</summary><p>Add CX Bridge as an MCP server using <code>cx-bridge mcp --identity claude --allow-schedule</code>. Add <code>--allow-write</code> only for agents that need workspace edits. See the agent guide for setup.</p></details></div></aside>
+        <section class="card agent-workspace" aria-labelledby="agent-heading">
+          <div class="card-head"><div><p class="eyebrow" id="agent-subtitle">GET STARTED</p><h2 id="agent-heading">Create your first agent</h2></div><span id="agent-model-badge" class="status">Choose a model</span></div>
+          <div class="agent-tabs" role="group" aria-label="Agent sections"><button type="button" data-agent-tab="overview" aria-pressed="true">Overview</button><button type="button" data-agent-tab="outputs" aria-pressed="false">Outputs</button><button type="button" data-agent-tab="tasks" aria-pressed="false">Tasks &amp; schedule</button><button type="button" data-agent-tab="definition" aria-pressed="false">Edit agent</button></div>
+          <div id="agent-overview" class="agent-pane"><div id="agent-observatory"></div></div>
+          <div id="agent-definition" class="agent-pane">
+            <form id="agent-form">
+              <div class="form-grid"><label>Agent name<input id="worker-name" required maxlength="100" placeholder="e.g. Release assistant"></label><label>Codex profile<select id="worker-target" required></select></label></div>
+              <label>Working folder<input id="worker-cwd" required spellcheck="false"></label>
+              <div class="model-heading"><p class="muted">Models reported by your connected client</p><button type="button" class="button small" id="refresh-models">Refresh models</button></div>
+              <div class="form-grid"><label>Model<select id="worker-model" required><option value="">Load available models</option></select></label><label>Reasoning effort<select id="worker-effort"><option value="">Client default</option></select></label></div>
+              <p id="model-notice" class="notice" role="status"></p>
+              <label class="check"><input id="worker-write" type="checkbox"> Allow this agent to edit its workspace</label>
+              <div class="file-heading"><label for="worker-markdown">AGENT.md <span class="muted">· standing instructions</span></label><span class="muted">Markdown</span></div>
+              <p id="worker-file" class="path muted">A private AGENT.md is created when you save.</p>
+              <textarea id="worker-markdown" required rows="9" spellcheck="false" placeholder="Describe this agent’s role, boundaries, and how good work should look."></textarea>
+              <div class="form-footer"><p class="muted">Changing model, workspace, or permissions pauses this agent’s schedules.</p><button type="submit" class="button primary">Save agent</button></div>
+            </form>
+          </div>
+          <div id="agent-tasks" class="agent-pane" hidden>
+            <p id="task-gate" class="empty muted">Save an agent first, then give it a task.</p>
+            <div id="task-content" hidden><div class="task-picker"><label>Defined task<select id="task-picker"><option value="">New task</option></select></label><button type="button" class="button" id="new-task">+ New task</button></div>
+              <form id="task-form"><label>Task name<input id="task-name" required maxlength="100" placeholder="e.g. Review the issue queue"></label>
+                <div class="file-heading"><label for="task-markdown">TASK.md <span class="muted">· this task’s instructions</span></label><span class="muted">Markdown</span></div><p id="task-file" class="path muted"></p>
+                <textarea id="task-markdown" required rows="7" spellcheck="false" placeholder="Define the work, what it may change, and the output you want. If creating a ticket, ask for its link."></textarea>
+                <div class="schedule-box"><label class="check"><input id="task-enabled" type="checkbox"> Run automatically on a schedule</label><div class="form-grid"><label>First run · your local time<input id="task-next" type="datetime-local"></label><label>Repeat<select id="task-interval"><option value="0">Once</option><option value="3600">Every hour</option><option value="86400">Every 24 hours</option><option value="604800">Every 7 days</option></select></label></div><p class="muted">Runs in the background without waiting for you to return to Claude. After restarting your computer, reopen this panel or start the runner.</p></div>
+                <div class="form-footer"><button type="button" class="button" id="run-task" disabled>Run saved task now</button><button type="submit" class="button primary" id="save-task">Save task</button></div>
+              </form>
+            </div>
+          </div>
+          <div id="agent-outputs" class="agent-pane" hidden><p class="muted">Every run keeps its model, instructions, final response, and generated files.</p><div id="run-list"></div><div id="run-detail" hidden></div></div>
+        </section>
+      </div></div>
+    </section>
+    <section id="activity" aria-labelledby="activity-title" hidden>
       <div class="page-head">
         <div><h1 id="activity-title">Activity</h1><p class="muted">Jobs, peer messages, and file reads across your agents.</p></div>
         <button type="button" class="button" id="refresh-activity">Refresh activity</button>

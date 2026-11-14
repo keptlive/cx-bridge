@@ -8,6 +8,11 @@ Send a scoped task to any agent, read its result, continue its saved session,
 hand off verified outputs, and exchange inline messages across live sessions.
 Python 3.10+, zero runtime dependencies.
 
+The [local agent workspace](docs/agents.md) lets Claude or Codex create named
+workers, choose available models (including Terra), and schedule Markdown tasks
+in the background. Agent cards show schedules and expandable outputs; manual
+setup remains available alongside the existing Activity and Connectors views.
+
 ```sh
 cx-bridge run --to codex -C ./project "Explain how authentication works"
 cx-bridge run --to claude -C ./project "Review the authentication flow"
