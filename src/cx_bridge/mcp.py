@@ -1,8 +1,7 @@
 """Zero-dependency JSON-RPC 2.0 stdio MCP server for cx-bridge."""
 import argparse
-import contextlib
-import io
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -192,18 +191,51 @@ def _write_frame(outstream, payload, mode):
     outstream.flush()
 
 
-def _capture_cli_json(cli_mod, cfg, namespace):
-    out_buf, err_buf = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-        code = cli_mod.run_job(namespace, cfg)
-    raw = out_buf.getvalue().strip()
-    parsed = json.loads(raw) if raw else {"exit_code": code}
-    return code, parsed
+def _validate_arguments(name, arguments):
+    """Validate the flat tool schemas before accessing or interpreting inputs."""
+    if not isinstance(name, str):
+        raise BridgeError("Tool name must be a string")
+    schema = next((tool["inputSchema"] for tool in _tool_schemas() if tool["name"] == name), None)
+    if schema is None:
+        raise BridgeError(f"Unknown MCP tool: {name}")
+    if not isinstance(arguments, dict):
+        raise BridgeError("Tool arguments must be an object")
+    if any(key not in schema["properties"] for key in arguments):
+        raise BridgeError("Unexpected tool argument")
+    for key in schema.get("required", []):
+        if key not in arguments:
+            raise BridgeError(f"Missing required argument: {key}")
+    for key, value in arguments.items():
+        spec = schema["properties"][key]
+        kind = spec["type"]
+        valid = {
+            "string": isinstance(value, str),
+            "boolean": type(value) is bool,
+            "integer": type(value) is int,
+            "number": type(value) in (int, float),
+        }[kind]
+        if not valid:
+            raise BridgeError(f"Argument {key} must be {kind}")
+        if kind == "string":
+            try:
+                value.encode("utf-8")
+            except UnicodeError as exc:
+                raise BridgeError(f"Argument {key} must be valid UTF-8") from exc
+        if kind in ("integer", "number"):
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                finite = False
+            if not finite or (key == "timeout" and value <= 0):
+                raise BridgeError(f"Argument {key} must be a positive finite number")
+            if ("minimum" in spec and value < spec["minimum"]) or ("maximum" in spec and value > spec["maximum"]):
+                raise BridgeError(f"Argument {key} is out of range")
+        if "enum" in spec and value not in spec["enum"]:
+            raise BridgeError(f"Invalid value for argument {key}")
 
 
 def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
-    if not isinstance(arguments, dict):
-        raise BridgeError("Tool arguments must be an object")
+    _validate_arguments(name, arguments)
     cfg = cli_mod.load_config(config_file)
     root = cli_mod.jobs_root(cfg)
 
@@ -236,7 +268,7 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
             json=True,
             prompt=arguments.get("prompt", ""),
         )
-        code, payload = _capture_cli_json(cli_mod, cfg, ns)
+        code, payload = cli_mod.execute_job(ns, cfg, allow_write=allow_write)
         return code != 0, payload
 
     if name == "bridge_resume":
@@ -256,7 +288,7 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
             json=True,
             prompt=arguments.get("prompt", ""),
         )
-        code, payload = _capture_cli_json(cli_mod, cfg, ns)
+        code, payload = cli_mod.execute_job(ns, cfg, allow_write=allow_write)
         return code != 0, payload
 
     if name == "bridge_say":
@@ -280,11 +312,7 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
             timeout=None,
             json=True,
         )
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = cli_mod.deliver_say(ns, cfg)
-        raw = out_buf.getvalue().strip()
-        payload = json.loads(raw) if raw else {"ok": code == 0}
+        code, payload = cli_mod.execute_say(ns, cfg, allow_write=allow_write)
         return code != 0, payload
 
     if name == "bridge_inbox":
@@ -297,7 +325,9 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
             return False, {"acked": acked}
         if action not in ("list", "claim"):
             raise BridgeError("action must be 'list', 'claim', or 'ack'")
-        target = arguments.get("target") or (identity if identity in cfg["targets"] else None)
+        target = arguments.get("target") or identity
+        if action == "claim" and not target:
+            raise BridgeError("Specify a target or start MCP with --identity before claiming messages")
         limit = int(arguments.get("limit") or 25)
         if not (1 <= limit <= 100):
             raise BridgeError("limit must be between 1 and 100")

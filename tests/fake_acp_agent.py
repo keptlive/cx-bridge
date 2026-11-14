@@ -39,6 +39,10 @@ while True:
         active_session = params.get("sessionId") or "acp-loaded-session"
         send({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": active_session}})
     elif method == "session/set_model":
+        if params.get("modelId") in ("rejected-model", "unsupported-model"):
+            code = -32602 if params["modelId"] == "rejected-model" else -32601
+            send({"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": "fixture model rejection"}})
+            continue
         model_id = params.get("modelId")
         send({"jsonrpc": "2.0", "id": req_id, "result": {}})
     elif method == "session/prompt":

@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 from dataclasses import dataclass, field
 import inspect
-import io
 import json
 import os
 from pathlib import Path
@@ -283,7 +282,7 @@ def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory
                 record_event((json.dumps({"acp_event": "permission_denied", "method": str(method)}) + "\n").encode("utf-8"))
                 send_rpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "Capability disabled"}})
 
-        def await_response(expected_id, allow_method_not_found=False):
+        def await_response(expected_id):
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -314,8 +313,6 @@ def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory
                     handle_agent_request(frame)
                     continue
                 if frame.get("id") == expected_id:
-                    if allow_method_not_found and isinstance(frame.get("error"), dict) and frame["error"].get("code") == -32601:
-                        return frame, "ignored_optional"
                     return frame, "ok"
 
         try:
@@ -377,9 +374,13 @@ def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory
                         "params": {"sessionId": active_session, "modelId": model},
                     }
                 )
-                _, model_status = await_response(3, allow_method_not_found=True)
+                model_response, model_status = await_response(3)
                 if model_status == "timed_out":
                     return 124, "timed_out"
+                if model_status != "ok" or not isinstance(model_response.get("result"), dict) or "error" in model_response:
+                    # Explicit model selection is a requirement, never a silent fallback.
+                    terminate_fn(process)
+                    return 1, "finished"
 
             send_rpc(
                 {
@@ -462,10 +463,7 @@ class BridgeConnector:
             json=True,
             prompt=prompt,
         )
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = self._cli.run_job(ns, cfg)
-        payload = json.loads(out_buf.getvalue())
+        code, payload = self._cli.execute_job(ns, cfg, allow_write=self.allow_write)
         payload["exit_code"] = code
         return payload
 
@@ -496,10 +494,7 @@ class BridgeConnector:
             json=True,
             prompt=prompt,
         )
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = self._cli.run_job(ns, cfg)
-        payload = json.loads(out_buf.getvalue())
+        code, payload = self._cli.execute_job(ns, cfg, allow_write=self.allow_write)
         payload["exit_code"] = code
         return payload
 
@@ -538,10 +533,7 @@ class BridgeConnector:
             json=True,
             prompt=prompt,
         )
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = self._cli.run_job(ns, cfg)
-        payload = json.loads(out_buf.getvalue())
+        code, payload = self._cli.execute_job(ns, cfg, allow_write=self.allow_write)
         payload["exit_code"] = code
         return payload
 
@@ -574,11 +566,7 @@ class BridgeConnector:
             timeout=timeout,
             json=True,
         )
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = self._cli.deliver_say(ns, cfg)
-        raw = out_buf.getvalue().strip()
-        payload = json.loads(raw) if raw else {"ok": code == 0}
+        code, payload = self._cli.execute_say(ns, cfg, allow_write=self.allow_write)
         payload["exit_code"] = code
         return payload
 
@@ -595,7 +583,7 @@ class BridgeConnector:
     ) -> list[dict]:
         """Claim or inspect inline messages addressed to this agent framework."""
         cfg = self._cfg()
-        chosen = target or (self.identity if self.identity in cfg["targets"] else None)
+        chosen = target or self.identity
         msgs = list_messages(
             self._cli.jobs_root(cfg),
             target=chosen,

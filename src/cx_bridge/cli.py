@@ -712,7 +712,12 @@ def session_lock(root, key):
         path.unlink(missing_ok=True)
 
 
-def run_job(args, cfg, explicit_session=None):
+def execute_job(args, cfg, explicit_session=None, *, allow_write=True, diagnostics=None):
+    """Execute a literal structured request without touching process-wide I/O."""
+    def diagnostic(message):
+        if diagnostics is not None:
+            print(message, file=diagnostics)
+
     root = jobs_root(cfg)
     parent, source, source_text = None, None, ""
     if args.command == "resume":
@@ -747,7 +752,11 @@ def run_job(args, cfg, explicit_session=None):
     if not cwd.is_dir():
         raise BridgeError(f"Workspace does not exist: {cwd}")
     mode = parent["mode"] if parent else ("workspace-write" if getattr(args, "write", False) else "read-only")
-    prompt = sys.stdin.read() if args.prompt == "-" else args.prompt
+    if mode == "workspace-write" and not allow_write:
+        raise BridgeError("Caller is read-only; workspace-write jobs require explicit write access")
+    prompt = args.prompt
+    if not isinstance(prompt, str):
+        raise BridgeError("Prompt must be a string")
     if not prompt.strip() and args.command != "review":
         raise BridgeError("Prompt must not be empty")
     if args.command == "review":
@@ -805,7 +814,7 @@ def run_job(args, cfg, explicit_session=None):
     write_json(directory / "job.json", record)
     (directory / "prompt.txt").write_text(PREAMBLE + prompt, encoding="utf-8")
     # argv is intentionally not persisted: custom launchers may contain private values.
-    print(f"job: {directory}", file=sys.stderr)
+    diagnostic(f"job: {directory}")
     key = name + ":" + (resume_session if resume_session else job_id)
     result = ""
     try:
@@ -855,7 +864,7 @@ def run_job(args, cfg, explicit_session=None):
                 )
             except (BridgeError, UnicodeError) as exc:
                 record["error"] = "invalid_provider_output"
-                print(str(exc), file=sys.stderr)
+                diagnostic(str(exc))
                 session, result, _ = parse_events(directory / "events.jsonl", target["kind"], partial=True, output_format=out_fmt)
                 complete = False
             record["session"] = session or record["session"]
@@ -877,19 +886,28 @@ def run_job(args, cfg, explicit_session=None):
             error=type(exc).__name__,
         )
         if isinstance(exc, (BridgeError, OSError, ValueError, TypeError)):
-            print(f"Provider launch/output failed ({type(exc).__name__}); inspect the private job records", file=sys.stderr)
+            diagnostic(f"Provider launch/output failed ({type(exc).__name__}); inspect the private job records")
         else:
             raise
     finally:
         record["finished_at"] = datetime.now(timezone.utc).isoformat()
         write_json(directory / "job.json", record)
     if record["status"] != "succeeded":
-        print(f"{record['status']}: inspect {directory / 'job.json'} and private runner.log/events.jsonl", file=sys.stderr)
-    if getattr(args, "json", False):
-        print(json.dumps({"job": record, "result": result, "directory": str(directory)}, ensure_ascii=False))
-    elif result:
-        print(result)
-    return record["exit_code"]
+        diagnostic(f"{record['status']}: inspect {directory / 'job.json'} and private runner.log/events.jsonl")
+    return record["exit_code"], {"job": record, "result": result, "directory": str(directory)}
+
+
+def print_job_result(payload, as_json=False):
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False))
+    elif payload["result"]:
+        print(payload["result"])
+
+
+def run_job(args, cfg, explicit_session=None):
+    code, payload = execute_job(args, cfg, explicit_session, diagnostics=sys.stderr)
+    print_job_result(payload, getattr(args, "json", False))
+    return code
 
 
 def queue_message(target, thread, message, wake=False):
@@ -942,27 +960,22 @@ def send_custom_say(target, thread, message, cwd=None):
 
 
 def _wake_session_turn(cfg, target_name, thread, prompt, write=False, cwd=None,
-                       timeout=None, as_json=False, group=None):
+                       timeout=None, group=None, *, allow_write=True, diagnostics=None):
     root = jobs_root(cfg)
     try:
         matched_job = find_job(root, thread)
-        parent = read_record(matched_job)
-        if parent["target"] == target_name:
-            ns = argparse.Namespace(
-                command="resume",
-                job=parent["id"],
-                target=None,
-                model=None,
-                effort=None,
-                name="say-wake",
-                group=group,
-                timeout=timeout,
-                json=as_json,
-                prompt=prompt,
-            )
-            return run_job(ns, cfg)
     except BridgeError:
-        pass
+        matched_job = None
+    if matched_job is not None:
+        parent = read_record(matched_job)
+        if parent["target"] != target_name:
+            raise BridgeError("Saved job belongs to a different target")
+        ns = argparse.Namespace(
+            command="resume", job=parent["id"], target=None, model=None,
+            effort=None, name="say-wake", group=group, timeout=timeout, prompt=prompt,
+        )
+        # Do not catch policy/configuration failures and retry as a raw session.
+        return execute_job(ns, cfg, allow_write=allow_write, diagnostics=diagnostics)
     explicit = None if thread in ("*", "active", "default", "new", "ide", "window") else thread
     ns = argparse.Namespace(
         command="run",
@@ -976,13 +989,13 @@ def _wake_session_turn(cfg, target_name, thread, prompt, write=False, cwd=None,
         name="say-wake",
         group=group,
         timeout=timeout,
-        json=as_json,
         prompt=prompt,
     )
-    return run_job(ns, cfg, explicit_session=explicit)
+    return execute_job(ns, cfg, explicit_session=explicit, allow_write=allow_write, diagnostics=diagnostics)
 
 
-def deliver_say(args, cfg):
+def execute_say(args, cfg, *, allow_write=True, diagnostics=None):
+    """Deliver a literal message and return its record or synchronous job result."""
     name = args.target or cfg["default_target"]
     if name not in cfg["targets"]:
         raise BridgeError(f"Unknown target: {name}")
@@ -995,7 +1008,7 @@ def deliver_say(args, cfg):
     else:
         thread = args.thread
         raw_message = args.message
-    message = sys.stdin.read() if raw_message == "-" else raw_message
+    message = raw_message
     validate_thread(thread)
     validate_body(message)
     sender = getattr(args, "sender", None)
@@ -1009,6 +1022,8 @@ def deliver_say(args, cfg):
     inbox_only = bool(getattr(args, "inbox_only", False))
     wake = bool(getattr(args, "wake", False))
     want_write = bool(getattr(args, "write", False))
+    if want_write and not allow_write:
+        raise BridgeError("Caller is read-only; write-capable messages require explicit write access")
     group = getattr(args, "group", None)
 
     if kind == "codex" and not inbox_only and thread not in ("*", "inbox"):
@@ -1027,9 +1042,7 @@ def deliver_say(args, cfg):
         outbound = format_provenance(record) if sender else message
         with track_delivery(root, record):
             queue_message(target, thread, outbound, wake=wake)
-        if getattr(args, "json", False):
-            print(json.dumps(record, ensure_ascii=False))
-        return 0
+        return 0, record
 
     if kind == "agy" and not inbox_only and "chat_command" in target and thread in ("ide", "window", "active"):
         record = enqueue_message(
@@ -1049,9 +1062,7 @@ def deliver_say(args, cfg):
         local_cwd = Path(scoped_cwd) if scoped_cwd and Path(scoped_cwd).is_dir() else None
         with track_delivery(root, record):
             send_agy_ide_chat(target, outbound, mode=chat_mode, cwd=local_cwd)
-        if getattr(args, "json", False):
-            print(json.dumps(record, ensure_ascii=False))
-        return 0
+        return 0, record
 
     if not inbox_only and "say_command" in target and kind in ("generic", "acp"):
         record = enqueue_message(
@@ -1070,9 +1081,7 @@ def deliver_say(args, cfg):
         local_cwd = Path(scoped_cwd) if scoped_cwd and Path(scoped_cwd).is_dir() else None
         with track_delivery(root, record):
             send_custom_say(target, thread, outbound, cwd=local_cwd)
-        if getattr(args, "json", False):
-            print(json.dumps(record, ensure_ascii=False))
-        return 0
+        return 0, record
 
     if wake and kind in ("claude", "agy", "acp", "generic") and not inbox_only:
         record = enqueue_message(
@@ -1089,7 +1098,7 @@ def deliver_say(args, cfg):
         )
         outbound = format_provenance(record) if sender else message
         with track_delivery(root, record) as delivery:
-            code = _wake_session_turn(
+            code, payload = _wake_session_turn(
                 cfg,
                 name,
                 thread,
@@ -1098,10 +1107,11 @@ def deliver_say(args, cfg):
                 cwd=scoped_cwd,
                 group=group,
                 timeout=getattr(args, "timeout", None),
-                as_json=bool(getattr(args, "json", False)),
+                allow_write=allow_write,
+                diagnostics=diagnostics,
             )
             delivery["status"] = "failed" if code else "delivered"
-        return code
+        return code, payload
 
     record = enqueue_message(
         root,
@@ -1115,11 +1125,18 @@ def deliver_say(args, cfg):
         delivery="inbox",
         status="pending",
     )
-    if getattr(args, "json", False):
-        print(json.dumps(record, ensure_ascii=False))
-    else:
-        print(f"queued: {record['id']} -> {name} ({thread})", file=sys.stderr)
-    return 0
+    return 0, record
+
+
+def deliver_say(args, cfg):
+    code, payload = execute_say(args, cfg, diagnostics=sys.stderr)
+    if "job" in payload:
+        print_job_result(payload, getattr(args, "json", False))
+    elif getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=False))
+    elif payload["delivery"] == "inbox":
+        print(f"queued: {payload['id']} -> {payload['target']} ({payload['thread']})", file=sys.stderr)
+    return code
 
 
 def dispatch(args, cfg):
@@ -1144,6 +1161,7 @@ def dispatch(args, cfg):
     root = jobs_root(cfg)
     wake = bool(getattr(args, "wake", False))
     metadata = {"group": getattr(args, "group", None), "task_file": str(job), "receipt": str(receipt)}
+    code = 0
     if kind == "codex":
         record = enqueue_message(
             root,
@@ -1191,7 +1209,7 @@ def dispatch(args, cfg):
         )
         outbound = format_provenance(record) if sender else prompt
         with track_delivery(root, record) as delivery:
-            code = _wake_session_turn(
+            code, payload = _wake_session_turn(
                 cfg,
                 name,
                 args.thread,
@@ -1200,9 +1218,10 @@ def dispatch(args, cfg):
                 cwd=str(job.parent),
                 group=metadata["group"],
                 timeout=args.timeout,
-                as_json=False,
+                diagnostics=sys.stderr,
             )
             delivery["status"] = "failed" if code else "delivered"
+        print_job_result(payload)
     else:
         enqueue_message(
             root,
@@ -1217,6 +1236,8 @@ def dispatch(args, cfg):
             status="pending",
         )
     print(f"receipt: {receipt}")
+    if code:
+        return code
     if args.no_wait:
         return 0
     deadline = time.monotonic() + positive(args.timeout or cfg["timeout"])
@@ -1650,6 +1671,8 @@ def main(argv=None):
         if args.command in ("run", "review", "resume", "handoff"):
             if args.prompt is None:
                 raise BridgeError("A prompt is required (use '-' to read stdin)")
+            if args.prompt == "-":
+                args.prompt = sys.stdin.read()
             return run_job(args, cfg)
         if args.command == "doctor":
             return doctor(cfg, args.timeout)
@@ -1689,6 +1712,9 @@ def main(argv=None):
         if args.command == "threads":
             return list_threads(args, cfg)
         if args.command == "say":
+            message_arg = "message" if args.message is not None else "thread"
+            if getattr(args, message_arg) == "-":
+                setattr(args, message_arg, sys.stdin.read())
             return deliver_say(args, cfg)
         if args.command == "inbox":
             return run_inbox_cli(args, cfg)
