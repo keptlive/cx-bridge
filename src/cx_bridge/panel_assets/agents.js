@@ -17,6 +17,7 @@ function portrait(agent) {
   face.setAttribute("aria-hidden", "true");
   const motif = parseInt(agent.id.slice(-2), 16) % 4;
   face.classList.add("portrait-" + motif);
+  face.append(node("span", (agent.name.match(/\p{L}/gu) || ["A"]).slice(0, 2).join("").toUpperCase(), "agent-monogram"));
   face.append(node("span", ["☉", "☽", "♄", "✧"][motif], "planetary-sigil"));
   return face;
 }

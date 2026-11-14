@@ -1,0 +1,117 @@
+/* The observatory: midnight sky, ivory charts, and engraved celestial details. */
+:root {
+  --bg: #111c2c; --paper: #fffcf5; --ink: #302e36; --muted: #726c76;
+  --border: #e4dccf; --accent: #735b35; --accent-bg: #f0e8d9;
+  --sky-ink: #f3edde; --sky-muted: #b8c0cd; --gold: #c5a777;
+  --display: Georgia, "Times New Roman", serif;
+}
+body { background: radial-gradient(ellipse at 85% 5%, #273447 0, transparent 45%), var(--bg); background-attachment: fixed; }
+.topbar { background: #101b2b; color: var(--sky-ink); border-bottom: 1px solid #344052; }
+.wordmark { letter-spacing: .025em; }
+.mark { background: transparent; color: #dfc18b; border: 1px solid #8d7959; border-radius: 50%; font: 27px var(--display); }
+nav { align-items: center; gap: 12px; }
+nav button { color: #bdc5d2; padding: 10px 14px; border: 0; border-radius: 4px; transition: color .2s ease, background .2s ease; }
+nav button[aria-current] { color: #f1dfb9; background: #243145; box-shadow: inset 0 -1px #b99b69; }
+nav button:hover { color: #fff6e3; background: #263247; }
+.local { color: #aab5c5; font-size: .76rem; letter-spacing: .035em; }
+main { padding-top: 30px; }
+.page-head { color: var(--sky-ink); }
+.page-head .muted, .toolbar, .toolbar > .muted, .management-heading { color: var(--sky-muted); }
+.page-head .eyebrow { color: var(--gold); }
+h1 { font-family: var(--display); font-weight: 400; letter-spacing: -.025em; }
+#agents .celestial-head { display: flex; justify-content: space-between; margin-bottom: 28px; gap: 28px; }
+.celestial-intro { flex: 1; }
+#agents h1 { font: 400 clamp(2.5rem, 4.2vw, 3.5rem)/1.04 var(--display); letter-spacing: -.025em; margin: 10px 0 15px; }
+#agents h1 em { font-weight: 400; color: #decca7; }
+.celestial-intro > .muted { line-height: 1.7; font-size: .87rem; }
+#new-agent { margin-top: 18px; border-color: #617085; color: #eee3cd; background: transparent; }
+#new-agent:hover { background: #27354a; border-color: var(--gold); }
+.zodiac-chart { width: 220px; height: 220px; flex: 0 0 220px; margin-right: 5%; color: #c4a87c; opacity: .85; animation: chart-arrival .8s ease both; }
+.chart-glyphs { font: 15px "Segoe UI Symbol", Georgia, serif; }
+.chart-rings { transform-origin: 130px 130px; transition: transform 1s cubic-bezier(.2,.7,.2,1); }
+.zodiac-chart:hover .chart-rings { transform: rotate(15deg); }
+.eyebrow { font-size: .64rem; letter-spacing: .17em; font-weight: 600; }
+.runner-bar { color: #e2e6ed; background: #1b293c; border: 1px solid #3a485b; border-radius: 6px; padding: 12px 16px; }
+.runner-bar > .muted { color: #b5c0d0; }
+.runner-bar .button { background: transparent; color: #e4dece; border-color: #586478; }
+.runner-bar .button:hover:enabled { background: #2b3a50; border-color: #9d8b6b; }
+#library-notice, #activity-status { color: #d2d9e3; }
+#library-notice.error, #activity-status.error { color: #ffc4b9; }
+.metrics { gap: 0; border: 1px solid #3a485b; border-radius: 6px; overflow: hidden; margin-bottom: 22px; }
+.metrics > div { background: #152235; border: 0; border-right: 1px solid #3a485b; border-radius: 0; color: #b8c3d2; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.metrics > div:last-child { border-right: 0; }
+.metrics strong { color: #efe2c5; font: 400 1.65rem var(--display); }
+.button { border-color: #cfc4b1; border-radius: 5px; font-weight: 550; transition: color .18s ease, background .18s ease, border-color .18s ease, transform .18s ease; }
+.button:hover:enabled { background: #f1eadc; border-color: #a18a63; transform: translateY(-1px); }
+.button:active:enabled { transform: translateY(0); }
+.button.primary { background: #605038; border-color: #605038; }
+.button.primary:hover:enabled { background: #473c2b; }
+.card { border-radius: 8px; }
+.team-card { position: relative; border-radius: 9px; padding: 23px; border: 1px solid #d5c9b4; box-shadow: 0 8px 24px #060e1b26; transition: border-color .25s ease, box-shadow .25s ease; }
+.team-card::before { content: ""; position: absolute; height: 2px; left: 24px; right: 24px; top: 0; background: linear-gradient(90deg, transparent, #b49c71, transparent); }
+.team-card:hover { border-color: #bfa77a; box-shadow: 0 10px 30px #020b1a40; }
+.team-card > *, .card-task > div { min-width: 0; overflow-wrap: anywhere; }
+.team-card > .entry-head { align-items: center; }
+.agent-identity { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1; }
+.agent-identity h2 { font: 400 1.24rem/1.3 var(--display); letter-spacing: -.012em; overflow-wrap: anywhere; }
+.agent-portrait { position: relative; display: grid; place-items: center; width: 51px; height: 51px; flex: 0 0 51px; color: #7d653d; border: 1px solid #b8a27c; border-radius: 50%; background: #f5efdf; transition: background .3s ease; }
+.agent-portrait::before { content: ""; position: absolute; inset: 4px; border: 1px solid #caba9a; border-radius: 50%; }
+.agent-portrait::after { content: "·"; position: absolute; right: -4px; top: 9px; background: var(--paper); padding: 0 1px; font: 24px/10px var(--display); }
+.planetary-sigil { font: 30px/1 "Segoe UI Symbol", Georgia, serif; transition: transform .35s ease; }
+.portrait-1 { color: #6c6b87; background: #eeedf3; border-color: #aaa6be; }
+.portrait-2 { color: #5a7775; background: #e9efeb; border-color: #a1b4ad; }
+.portrait-3 { color: #8a6b5e; background: #f3eae2; border-color: #bca697; }
+.team-card:hover .planetary-sigil { transform: scale(1.09); }
+.card-schedule { background: #f5f0e5; border: 1px solid #e8dfce; border-radius: 5px; padding: 16px; }
+.card-history summary { color: #675539; font-weight: 550; }
+.card-history summary::marker { color: #ad9161; }
+.status { border-radius: 3px; font-size: .68rem; font-weight: 600; padding: 3px 6px; }
+.status[data-state="ready"] { background: #ece7de; color: #61573e; }
+.status[data-state="succeeded"], .status[data-state="connected"] { background: #e6eee5; color: #3b6248; }
+.status[data-state="running"], .status[data-state="queued"] { background: #e8e8f3; color: #55547b; }
+.profile > h3, .schedule-box, .overview-summary { background: #f4efe5; }
+.agent-choice { background: var(--paper); }
+.agent-choice:hover { background: #f5f0e7; }
+.agent-choice[aria-pressed="true"] { background: #eee6d6; }
+.agent-pane textarea, #run-detail { background: #fffdf8; }
+input, select, .agent-pane textarea { border-color: #bfb3a2; }
+.command code { background: #eee9e0; }
+.result-links a { color: #67532d; }
+.trigger-section { margin-top: 28px; border-top: 1px solid var(--border); padding-top: 24px; }
+.trigger-section > p { font-size: .8rem; margin-top: 8px; }
+.trigger-section form { margin-top: 18px; }
+.trigger-section .button { justify-self: start; }
+#agent-cards, #agent-management, .agent-pane { animation: pane-arrival .3s cubic-bezier(.2,.8,.2,1) both; }
+details[open] > .card-run-result, details[open] > .result-text { animation: pane-arrival .22s ease both; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #9c7b43; outline-offset: 3px; }
+@keyframes pane-arrival { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes chart-arrival { from { opacity: 0; transform: rotate(-8deg); } to { opacity: .85; transform: rotate(0deg); } }
+@supports (interpolate-size: allow-keywords) {
+  details { interpolate-size: allow-keywords; }
+  details::details-content { overflow: clip; block-size: 0; opacity: 0; transition: block-size .25s ease, opacity .2s ease, content-visibility .25s allow-discrete; }
+  details[open]::details-content { block-size: auto; opacity: 1; }
+}
+@media (max-width: 800px) {
+  .zodiac-chart { width: 150px; height: 150px; flex-basis: 150px; margin-right: 0; }
+  .team-card { padding: 18px; }
+  .agent-identity { gap: 12px; }
+}
+@media (max-width: 600px) {
+  #agents .celestial-head { gap: 12px; position: relative; }
+  .celestial-intro { position: relative; z-index: 1; }
+  .zodiac-chart { position: absolute; right: 0; top: 0; width: 95px; height: 95px; opacity: .27; animation: none; }
+  #agents h1 { font-size: 2.6rem; }
+  .celestial-intro > .muted { max-width: 300px; }
+  .metrics > div { padding: 10px; display: grid; gap: 4px; font-size: .72rem; }
+  .agent-tabs { flex-wrap: wrap; gap: 4px 16px; }
+  nav button { padding: 7px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+.zodiac-chart { display: block; }
+.agent-monogram { display: none; }
+.planetary-sigil { display: inline; }
+.theme-picker, .theme-picker select { color: #e2e6ed; }
+.theme-picker select { background: #1b293c; border-color: #586478; }
+

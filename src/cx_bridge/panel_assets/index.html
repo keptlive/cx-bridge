@@ -6,23 +6,26 @@
   <meta name="cx-panel" content="__PANEL_TOKEN__">
   <title>CX Bridge Control Panel</title>
   <link rel="stylesheet" href="/panel.css">
+  <script src="/themes.js"></script>
   <script defer src="/panel.js"></script>
   <script defer src="/agents.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="wordmark"><span aria-hidden="true" class="mark">✧</span> <strong>CX Bridge</strong></div>
+    <div class="wordmark"><span aria-hidden="true" class="mark">CX</span> <strong>CX Bridge</strong></div>
     <nav aria-label="Control panel">
       <button type="button" data-view="agents" aria-current="page">Agents</button>
       <button type="button" data-view="activity">Activity</button>
       <button type="button" data-view="connectors">Connectors</button>
     </nav>
+    <label class="theme-picker">Appearance <select id="theme-select"><option value="professional">Professional</option></select></label>
+    <span id="theme-status" role="status"></span>
     <span class="local">Local control panel</span>
   </header>
   <main>
     <section id="agents" aria-labelledby="agents-title">
       <div class="page-head celestial-head">
-        <div class="celestial-intro"><p class="eyebrow">THE AGENT OBSERVATORY</p><h1 id="agents-title">Your constellation,<br><em>at work.</em></h1><p class="muted">A little perspective on everything in motion.<br>Ask Claude or Codex to build your team. Follow its work here.</p><button type="button" class="button" id="new-agent">+ Create manually</button></div>
+        <div class="celestial-intro"><p class="eyebrow" id="workspace-eyebrow">WORKSPACE</p><h1 id="agents-title">Agents</h1><p class="muted">Create and schedule agents in Claude or Codex.<br>Review their tasks, activity, and outputs here.</p><button type="button" class="button" id="new-agent">+ Create manually</button></div>
         <svg class="zodiac-chart" viewBox="0 0 260 260" aria-hidden="true" focusable="false">
           <g class="chart-rings" fill="none" stroke="currentColor" stroke-width=".65"><circle cx="130" cy="130" r="116"/><circle cx="130" cy="130" r="107"/><circle cx="130" cy="130" r="85"/><circle cx="130" cy="130" r="58"/>
             <path d="M130 14v31 M188 29l-15.5 26.8 M230.5 72l-26.8 15.5 M246 130h-31 M230.5 188l-26.8-15.5 M188 230.5l-15.5-26.8 M130 246v-31 M72 230.5l15.5-26.8 M29.5 188l26.8-15.5 M14 130h31 M29.5 72l26.8 15.5 M72 29.5l15.5 26.8"/>

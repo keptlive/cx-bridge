@@ -5,6 +5,7 @@ import base64
 import mimetypes
 from pathlib import Path
 import secrets
+import re
 import sys
 import threading
 from urllib.parse import parse_qs, urlsplit
@@ -17,6 +18,7 @@ from .inbox import BridgeError
 ASSETS = Path(__file__).with_name("panel_assets")
 ROUTES = {"/": "index.html", "/panel.css": "panel.css", "/panel.js": "panel.js"}
 ROUTES["/agents.js"] = "agents.js"
+ROUTES["/themes.js"] = "themes.js"
 MAX_REQUEST = MAX_PACKAGE * 6 + 1024
 
 
@@ -171,8 +173,14 @@ class PanelHandler(BaseHTTPRequestHandler):
             return
         try:
             url = urlsplit(self.path)
-            if not post and url.path in ROUTES:
-                asset = ROUTES[url.path]
+            theme_asset = url.path[1:] if re.fullmatch(r"/theme-[a-z0-9-]+\.css", url.path) else None
+            if theme_asset:
+                file = ASSETS / theme_asset
+                if not file.is_file() or file.resolve().parent != ASSETS.resolve():
+                    self.send_json(404, {"error": "Theme not found"})
+                    return
+            if not post and (url.path in ROUTES or theme_asset):
+                asset = ROUTES.get(url.path, theme_asset)
                 data = (ASSETS / asset).read_bytes()
                 if url.path == "/":
                     data = data.replace(b"__PANEL_TOKEN__", panel.token.encode())

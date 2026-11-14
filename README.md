@@ -12,6 +12,8 @@ The [local agent workspace](docs/agents.md) lets Claude or Codex create named
 workers, choose available models (including Terra), and schedule Markdown tasks
 in the background. Agent cards show schedules and expandable outputs; manual
 setup remains available alongside the existing Activity and Connectors views.
+The panel uses a professional default and offers an optional Celestial skin;
+[adding a skin](docs/themes.md) takes a local CSS file and one registry entry.
 
 ```sh
 cx-bridge run --to codex -C ./project "Explain how authentication works"

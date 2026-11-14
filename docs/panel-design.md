@@ -7,7 +7,9 @@ history. Run details retain exact Markdown inputs, a final response, generated
 files, and optional agent-written summaries and ticket links. Manual creation,
 editing, and schedule controls remain under Create manually and Manage agent.
 
-The current direction is an astrological observatory: midnight-blue surroundings,
+Professional is the default skin: neutral surfaces, system typography, simple
+monograms and restrained motion. The Appearance selector offers an optional
+astrological observatory: midnight-blue surroundings,
 ivory agent cards, antique-gold linework, serif headings, and engraved planetary
 symbols. A compact zodiac chart provides a moment of delight without changing
 the meaning of tasks or status. These motifs are decorative, not a live horoscope
@@ -22,15 +24,21 @@ Short entrance transitions, gentle sigil/chart hover responses, and expandable
 run details add motion without continuous animation. Reduced-motion preferences
 disable animations, transitions, and programmatic smooth scrolling.
 
-## Refinement brief — November 13, 2026
+## Skins and refinement brief — November 13, 2026
+
+The shared layout and behavior are independent of skin selection. Professional
+ships as the default; Celestial loads one optional stylesheet. A local selector
+remembers the choice and switches without replacing forms or agent state. New
+skins need only a CSS file and one registry entry. See [themes.md](themes.md).
 
 Audience: people who ask Claude or Codex to build and schedule agents, then visit
 the panel to inspect work. Success remains finding an agent, its schedule, and a
 past output quickly. Preserve every navigation path and control from the card
 workspace; change visual presentation only.
 
-Thesis: an intimate celestial observatory whose engraved details bring quiet
-delight while readable ivory charts keep agent work grounded and inspectable.
+Professional thesis: a neutral working surface with clear labels and predictable
+controls. Optional Celestial thesis: an intimate observatory whose engraved
+details bring quiet delight while readable ivory charts keep work inspectable.
 
 Use Georgia for display/card headings, the existing system sans for controls and
 metadata, and monospace for literal Markdown. Midnight #111c2c is the surrounding
