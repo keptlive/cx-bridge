@@ -19,8 +19,31 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 
+def _agent_schemas():
+    string = {"type": "string"}
+    definitions = [
+        ("bridge_models", "List models reported by a selected Codex profile without running inference.",
+         {"target": string, "cwd": string}, ["target", "cwd"]),
+        ("bridge_agents", "Read named workers, their Markdown task files, schedules, and recent outputs.", {}, []),
+        ("bridge_agent_save", "Create or edit a user-requested named Codex worker. Choose its model from bridge_models; supply revision when editing.",
+         {"id": string, "revision": string, "name": string, "target": string, "model": string,
+          "effort": string, "cwd": string, "write": {"type": "boolean"}, "markdown": string},
+         ["name", "target", "model", "cwd", "markdown"]),
+        ("bridge_task_save", "Save a user-defined Markdown task. Automatic schedules require --allow-schedule and explicit user direction; times include a timezone. Repeat intervals are seconds.",
+         {"id": string, "revision": string, "agent_id": string, "name": string, "markdown": string,
+          "enabled": {"type": "boolean"}, "interval": {"type": "integer", "enum": [0, 3600, 86400, 604800]}, "next_run": string},
+         ["agent_id", "name", "markdown"]),
+        ("bridge_agent_run", "Queue one authorized named worker task in the background and return a run ID. Use bridge_agent_result to read completion and outputs.",
+         {"task_id": string}, ["task_id"]),
+        ("bridge_agent_result", "Read a named worker run, exact Markdown input snapshots, final report, and generated file inventory.",
+         {"run_id": string}, ["run_id"]),
+    ]
+    return [{"name": name, "description": description, "inputSchema": {"type": "object", "properties": properties,
+             "required": required, "additionalProperties": False}} for name, description, properties, required in definitions]
+
+
 def _tool_schemas():
-    return [
+    return _agent_schemas() + [
         {
             "name": "bridge_targets",
             "description": "List configured cx-bridge targets and workspace mappings (never exposes secret env values).",
@@ -234,10 +257,30 @@ def _validate_arguments(name, arguments):
             raise BridgeError(f"Invalid value for argument {key}")
 
 
-def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
+def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments, *, allow_schedule=False):
     _validate_arguments(name, arguments)
     cfg = cli_mod.load_config(config_file)
     root = cli_mod.jobs_root(cfg)
+
+    if name in {schema["name"] for schema in _agent_schemas()}:
+        from .agents import AgentLibrary
+        library = AgentLibrary(cli_mod, config_file)
+        if name == "bridge_models":
+            return False, {"models": library.models(arguments["target"], arguments["cwd"])}
+        if name == "bridge_agents":
+            return False, library.overview()
+        if name == "bridge_agent_save":
+            return False, library.save_agent(arguments, allow_write=allow_write)
+        if name == "bridge_task_save":
+            result = library.save_task(arguments, allow_write=allow_write, allow_schedule=allow_schedule)
+            if result["enabled"]:
+                library.start_worker()
+            return False, result
+        if name == "bridge_agent_run":
+            result = library.queue_run(arguments["task_id"], allow_write=allow_write)
+            library.start_worker()
+            return False, result
+        return False, library.run_detail(arguments["run_id"])
 
     if name == "bridge_targets":
         return False, {
@@ -376,7 +419,7 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
     raise BridgeError(f"Unknown MCP tool: {name}")
 
 
-def serve_mcp(cli_mod, config_file, *, allow_write=False, identity=None, instream=None, outstream=None):
+def serve_mcp(cli_mod, config_file, *, allow_write=False, identity=None, allow_schedule=False, instream=None, outstream=None):
     if identity is not None:
         validate_identifier(identity, "identity")
     config_file = Path(config_file).expanduser()
@@ -427,7 +470,8 @@ def serve_mcp(cli_mod, config_file, *, allow_write=False, identity=None, instrea
             tool_name = params.get("name")
             tool_args = params.get("arguments", {})
             try:
-                is_err, result_obj = _execute_tool(cli_mod, config_file, allow_write, identity, tool_name, tool_args)
+                is_err, result_obj = _execute_tool(cli_mod, config_file, allow_write, identity, tool_name, tool_args,
+                                                   allow_schedule=allow_schedule)
                 _write_frame(
                     out,
                     {

@@ -1630,6 +1630,21 @@ def parser():
     mcp_cmd = sub.add_parser("mcp", help="Serve cx-bridge tools over stdio JSON-RPC 2.0 (Model Context Protocol)")
     mcp_cmd.add_argument("--allow-write", action="store_true", help="Allow workspace-write mode via MCP tools")
     mcp_cmd.add_argument("--identity", help="Pin sender/target identity for this MCP client (e.g. claude, codex, agy)")
+    mcp_cmd.add_argument("--allow-schedule", action="store_true", help="Allow explicitly requested automatic background schedules")
+    agents = sub.add_parser("agents", help="Manage named agents, Markdown tasks, and saved outputs")
+    agent_sub = agents.add_subparsers(dest="agent_action", required=True)
+    agent_sub.add_parser("list")
+    models = agent_sub.add_parser("models")
+    models.add_argument("--to", dest="target")
+    models.add_argument("-C", "--cwd", default=str(Path.cwd()))
+    for action in ("save", "task"):
+        command = agent_sub.add_parser(action)
+        command.add_argument("file", type=Path, help="JSON definition; Markdown text is stored as a visible .md file")
+    for action in ("run", "result"):
+        command = agent_sub.add_parser(action)
+        command.add_argument("id", help="Task ID to run or run ID to inspect")
+    scheduler = sub.add_parser("scheduler", help="Manage the local background task runner")
+    scheduler.add_argument("action", choices=("start", "status", "stop", "serve"))
     return p
 
 
@@ -1649,8 +1664,39 @@ def main(argv=None):
         if not path.exists() and args.config != config_path():
             raise BridgeError(f"Config file does not exist: {path}")
         if args.command == "mcp":
-            return serve_mcp(sys.modules[__name__], path, allow_write=args.allow_write, identity=args.identity)
+            return serve_mcp(sys.modules[__name__], path, allow_write=args.allow_write,
+                             identity=args.identity, allow_schedule=args.allow_schedule)
         cfg = load_config(path)
+        if args.command in ("agents", "scheduler"):
+            from .agents import AgentLibrary
+            library = AgentLibrary(sys.modules[__name__], path)
+            if args.command == "scheduler":
+                if args.action == "serve":
+                    return library.serve()
+                if args.action == "start":
+                    library.start_worker()
+                elif args.action == "stop":
+                    library.stop_worker()
+                value = library.worker_status()
+            elif args.agent_action == "list":
+                value = library.overview()
+            elif args.agent_action == "models":
+                value = library.models(args.target or cfg["default_target"], args.cwd)
+            elif args.agent_action in ("save", "task"):
+                from .agents import read_text
+                definition = json.loads(read_text(args.file))
+                if not isinstance(definition, dict):
+                    raise BridgeError("Agent/task definition must be a JSON object")
+                value = library.save_agent(definition) if args.agent_action == "save" else library.save_task(definition)
+                if args.agent_action == "task" and value["enabled"]:
+                    library.start_worker()
+            elif args.agent_action == "run":
+                library.start_worker()
+                value = library.queue_run(args.id)
+            else:
+                value = library.run_detail(args.id)
+            print(json.dumps(value, ensure_ascii=False))
+            return 0
         if args.command == "hook":
             default_hook_target = args.provider if args.provider in cfg["targets"] else cfg["default_target"]
             target_name = args.target or default_hook_target

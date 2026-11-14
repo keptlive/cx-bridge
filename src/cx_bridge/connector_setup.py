@@ -188,6 +188,40 @@ def get_claude(cli, target, cwd):
     return rows, not rows and "No MCP servers configured" not in output
 
 
+def get_models(cli, target, cwd):
+    """Use the selected Codex profile's catalog; never invent model identifiers."""
+    if target["kind"] != "codex":
+        raise BridgeError("Named workers currently use a Codex profile, including Terra when available")
+    command, process_cwd = cli.wrap_host_command(cli.resolve_command(target) + ["app-server"], target, cwd)
+    rows, cursors, cursor = {}, set(), None
+    try:
+        with CodexDiscovery(command, process_cwd, cli.provider_env(target), cli.terminate) as rpc:
+            for _ in range(25):
+                page = rpc.request("model/list", {"limit": 100, "includeHidden": False, "cursor": cursor})
+                if not isinstance(page, dict) or not isinstance(page.get("data"), list):
+                    raise BridgeError("The selected client could not list its models. Check its sign-in and try again.")
+                for row in page["data"]:
+                    if not isinstance(row, dict) or row.get("hidden"):
+                        continue
+                    model = row.get("model")
+                    if not isinstance(model, str) or not model or model.startswith("-") or "\0" in model:
+                        continue
+                    efforts = [item["reasoningEffort"] for item in row.get("supportedReasoningEfforts", [])
+                               if isinstance(item, dict) and isinstance(item.get("reasoningEffort"), str)]
+                    rows[model] = {"id": model, "name": row.get("displayName") or model,
+                                   "efforts": efforts, "default_effort": row.get("defaultReasoningEffort"),
+                                   "default": row.get("isDefault") is True}
+                cursor = page.get("nextCursor")
+                if not cursor:
+                    return list(rows.values())
+                if not isinstance(cursor, str) or cursor in cursors:
+                    break
+                cursors.add(cursor)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BridgeError("Could not reach this Codex profile. Check its installation and sign-in.") from exc
+    raise BridgeError("The model catalog was incomplete. Try refreshing it.")
+
+
 def scan(cli, cfg, workspaces):
     def scan_target(name, target):
         provider = target["kind"]
