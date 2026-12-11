@@ -5,13 +5,15 @@
   "jobs_dir": "~/.local/state/cx-bridge/jobs",
   "targets": {
     "codex": {"kind": "codex", "command": ["codex"]},
-    "claude": {"kind": "claude", "command": ["claude"]}
+    "claude": {"kind": "claude", "command": ["claude"]},
+    "agy": {"kind": "agy", "command": ["agy"]}
   },
   "workspaces": {
     "project": {"*": "../project"},
     "separate-checkouts": {
       "codex": "../project-codex",
-      "claude": "../project-claude"
+      "claude": "../project-claude",
+      "agy": "../project-agy"
     }
   }
 }

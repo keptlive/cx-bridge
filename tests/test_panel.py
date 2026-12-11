@@ -20,6 +20,7 @@ class PanelTests(unittest.TestCase):
 
     def panel(self):
         fixture = str(Path(__file__).with_name("fake_connector_cli.py"))
+        self.cfg["targets"]["agy"] = {"kind": "agy", "command": [sys.executable, fixture, "agy"]}
         for name in ("codex", "claude"):
             self.cfg["targets"][name]["command"] = [sys.executable, fixture, name]
         return Panel(cli, self.cfg, self.work)
@@ -38,12 +39,19 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(rows["claude", "gmail"]["status"], "connected")
         self.assertEqual(rows["codex", "gmail"]["command"], "/apps")
         self.assertEqual(rows["codex", "google-drive"]["source"], "Codex app")
+        self.assertEqual(rows["agy", "openai-docs"]["status"], "connected")
+        self.assertEqual(rows["agy", "openai-docs"]["name"], "docs-agy")
+        self.assertEqual(rows["agy", "linear"]["status"], "disabled")
+        self.assertEqual(rows["agy", "linear"]["command"], "agy mcp enable linear-agy")
+        self.assertEqual(rows["agy", "github"]["command"], "agy mcp add github https://api.githubcopilot.com/mcp/readonly")
         self.assertNotIn("FIXTURE", json.dumps(result))
 
     def test_install_uses_detected_connections_and_preserves_existing_agents(self):
         panel = self.panel()
         self.assertRaisesRegex(cli.BridgeError, "Complete connector setup", panel.post, "/api/agents",
                                {"package": self.package("linear"), "target": "codex"})
+        self.assertRaisesRegex(cli.BridgeError, "Complete connector setup", panel.post, "/api/agents",
+                               {"package": self.package("linear"), "target": "agy"})
         body = {"package": self.package("openai-docs"), "target": "codex"}
         installed = self.work / panel.post("/api/agents", body)["path"]
         self.assertEqual(installed, self.work / ".codex/agents/reader.toml")
@@ -52,6 +60,15 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(panel.post("/api/agents", body)["path"], str(Path(".codex/agents/reader.toml")))
         with self.assertRaisesRegex(cli.BridgeError, "already exists"):
             panel.post("/api/agents", {**body, "package": self.package("openai-docs", instructions="Changed.")})
+        agy_body = {"package": self.package("openai-docs"), "target": "agy"}
+        agy_installed = self.work / panel.post("/api/agents", agy_body)["path"]
+        self.assertEqual(agy_installed, self.work / ".agents/agents/reader/agent.md")
+        agy_text = agy_installed.read_text(encoding="utf-8")
+        self.assertIn('name: "reader"', agy_text)
+        self.assertIn("Use these configured MCP servers: docs-agy.", agy_text)
+        self.assertEqual(panel.post("/api/agents", agy_body)["path"], str(Path(".agents/agents/reader/agent.md")))
+        with self.assertRaisesRegex(cli.BridgeError, "already exists"):
+            panel.post("/api/agents", {**agy_body, "package": self.package("openai-docs", instructions="Changed.")})
         package = self.package("gmail")
         installed = self.work / panel.post("/api/agents", {"package": package, "target": "claude"})["path"]
         self.assertIn('mcpServers: ["claude.ai Gmail"]', installed.read_text(encoding="utf-8"))
@@ -71,10 +88,12 @@ class PanelTests(unittest.TestCase):
                 with self.assertRaises(HTTPError) as denied:
                     urlopen(url + "/api/activity", timeout=5)
                 self.assertEqual(denied.exception.code, 403)
+                denied.exception.close()
                 headers = {"X-CX-Panel": panel.token, "Origin": "https://external.invalid"}
                 with self.assertRaises(HTTPError) as denied:
                     urlopen(Request(url + "/api/activity", headers=headers), timeout=5)
                 self.assertEqual(denied.exception.code, 403)
+                denied.exception.close()
                 del headers["Origin"]
                 with urlopen(Request(url + "/api/activity", headers=headers), timeout=5) as response:
                     self.assertEqual(json.load(response), {"tasks": [], "messages": []})

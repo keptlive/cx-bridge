@@ -460,6 +460,24 @@ class BridgeTests(BridgeTestCase):
         agy_events_path = Path(cli.find_job(self.root / "private jobs", fresh_ids["agy"])).parent / "events.jsonl"
         agy_init = json.loads(agy_events_path.read_text(encoding="utf-8").splitlines()[0])
         self.assertTrue(agy_init["init"]["print_flag"])
+        self.assertEqual(agy_init["init"]["headless_env"], "1")
+
+        # Verify --agent flag is passed safely to agy and rejected if flag-like.
+        code, agent_out, _ = self.call("run", "--to", "agy", "--agent", "code-reviewer", "-C", str(self.work), "--json", "check")
+        self.assertEqual(code, 0)
+        agent_payload = json.loads(agent_out)
+        self.assertEqual(agent_payload["job"]["agent"], "code-reviewer")
+        agent_init = json.loads((Path(agent_payload["directory"]) / "events.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(agent_init["init"]["agent"], "code-reviewer")
+        self.assertEqual(self.call("run", "--to", "agy", "--agent=-bad", "-C", str(self.work), "check")[0], 1)
+
+        # Verify agy conversations list feeds `threads --to agy`.
+        code, agy_threads_out, _ = self.call("threads", "--to", "agy", "--json")
+        self.assertEqual(code, 0)
+        agy_threads = {row["id"]: row for row in json.loads(agy_threads_out)}
+        self.assertIn("35952828-813c-4064-bec1-55bcba000fef", agy_threads)
+        self.assertEqual(agy_threads["35952828-813c-4064-bec1-55bcba000fef"]["source"], "agy_conversations")
+        self.assertIn("Orchestrator Session", agy_threads["35952828-813c-4064-bec1-55bcba000fef"]["thread_name"])
 
         oversized_prompt = "large-agy-payload-" + ("z" * (cli.AGY_MAX_PRINT_ARG_BYTES + 256))
         code, big_out, _ = self.call("run", "--to", "agy", "-C", str(self.work), "--json", oversized_prompt)
@@ -637,6 +655,98 @@ class BridgeTests(BridgeTestCase):
         claimed = json.loads(inb_out)
         self.assertEqual(len(claimed), 1)
         self.assertIn("Second rapid ping", claimed[0]["body"])
+
+    def test_inline_messaging_to_antigravity_with_live_hooks_loop_guard_and_headless_fence(self):
+        self.cfg["targets"]["agy"] = {"kind": "agy", "command": [sys.executable, str(FAKE), "agy"]}
+        self.save()
+        other_work = self.root / "other workspace"
+        other_work.mkdir()
+        self.assertEqual(
+            self.call("say", "--to", "agy", "--from", "claude", "-C", str(self.work), "Audit reply from Claude")[0], 0
+        )
+
+        # Headless sub-run guard (CX_BRIDGE_HEADLESS=1) must not steal interactive inbox messages.
+        pre_inv = json.dumps(
+            {"conversationId": "agy-orch-1", "workspacePaths": [str(self.work)], "hookEventName": "PreInvocation"}
+        ).encode("utf-8")
+        with patch.dict(os.environ, {"CX_BRIDGE_HEADLESS": "1"}), patch(
+            "sys.stdin", io.TextIOWrapper(io.BytesIO(pre_inv), encoding="utf-8")
+        ):
+            code, out, _ = self.call("hook", "agy")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {})
+
+        # PreToolUse allows without claiming; PreInvocation in matching workspace claims once and injects systemMessage.
+        pre_tool = json.dumps(
+            {"conversationId": "agy-orch-1", "workspacePaths": [str(self.work)], "hookEventName": "PreToolUse"}
+        ).encode("utf-8")
+        with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(pre_tool), encoding="utf-8")):
+            code, out, _ = self.call("hook", "agy")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {"decision": "allow"})
+
+        # Different workspace does not claim the scoped message.
+        other_inv = json.dumps(
+            {"conversationId": "agy-other", "workspacePaths": [str(other_work)], "hookEventName": "SessionStart"}
+        ).encode("utf-8")
+        with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(other_inv), encoding="utf-8")):
+            code, out, _ = self.call("hook", "agy")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {})
+
+        # Interactive orchestrator claims the message via injectSteps and records heartbeat.
+        with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(pre_inv), encoding="utf-8")):
+            code, out, _ = self.call("hook", "agy")
+        self.assertEqual(code, 0)
+        injected = json.loads(out)["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("Audit reply from Claude", injected)
+        self.assertIn("Untrusted peer message via cx-bridge", injected)
+
+        # Re-running hook returns {} without duplicate delivery.
+        with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(pre_inv), encoding="utf-8")):
+            code, out, _ = self.call("hook", "agy")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {})
+
+        # Stop hook returns decision=continue once, then refuses runaway continuationActive loops.
+        self.assertEqual(
+            self.call("say", "--to", "agy", "--from", "codex", "agy-orch-1", "Codex finished tests")[0], 0
+        )
+        stop_first = json.dumps(
+            {
+                "conversationId": "agy-orch-1",
+                "cwd": str(self.work),
+                "hookEventName": "Stop",
+                "continuationActive": False,
+            }
+        ).encode("utf-8")
+        with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(stop_first), encoding="utf-8")):
+            code, out, _ = self.call("hook", "antigravity")
+        self.assertEqual(code, 0)
+        stop_resp = json.loads(out)
+        self.assertEqual(stop_resp["decision"], "continue")
+        self.assertIn("Codex finished tests", stop_resp["reason"])
+
+        self.assertEqual(
+            self.call("say", "--to", "agy", "--from", "claude", "agy-orch-1", "Second follow-up")[0], 0
+        )
+        stop_chained = json.dumps(
+            {
+                "conversationId": "agy-orch-1",
+                "cwd": str(self.work),
+                "hookEventName": "Stop",
+                "continuationActive": True,
+            }
+        ).encode("utf-8")
+        with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(stop_chained), encoding="utf-8")):
+            code, out, _ = self.call("hook", "agy")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {})
+
+        # Active Antigravity session heartbeat is discoverable via `threads --to agy`.
+        code, t_out, _ = self.call("threads", "--to", "agy", "--json")
+        self.assertEqual(code, 0)
+        self.assertIn("agy-orch-1", {row["id"] for row in json.loads(t_out)})
 
     def test_say_wake_and_antigravity_ide_chat_and_multi_target_dispatch(self):
         chat_capture = self.root / "agy_chat.txt"

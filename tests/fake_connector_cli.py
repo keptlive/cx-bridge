@@ -13,9 +13,15 @@ if args == ["mcp", "list", "--json"]:
         {"name": "linear", "enabled": True, "transport": {"url": "https://mcp.linear.app/mcp/readonly"}},
     ]))
 elif args == ["mcp", "list"]:
-    print("claude.ai Gmail: https://proxy.invalid/mcp?secret=FIXTURE - ✔ Connected")
-    print("linear-work: https://mcp.linear.app/mcp/readonly - ! Needs authentication")
-    print("private: command FIXTURE TOKEN - ✘ Failed to connect — FIXTURE TOKEN")
+    if kind == "agy":
+        print("NAME         TYPE   STATUS    COMMAND/URL")
+        print("docs-agy     http   enabled   https://developers.openai.com/mcp")
+        print("linear-agy   http   disabled  https://mcp.linear.app/mcp/readonly")
+        print("private-agy  stdio  enabled   node /tmp/secret.js FIXTURE TOKEN")
+    else:
+        print("claude.ai Gmail: https://proxy.invalid/mcp?secret=FIXTURE - ✔ Connected")
+        print("linear-work: https://mcp.linear.app/mcp/readonly - ! Needs authentication")
+        print("private: command FIXTURE TOKEN - ✘ Failed to connect — FIXTURE TOKEN")
 elif args == ["app-server"]:
     for line in sys.stdin:
         request = json.loads(line)

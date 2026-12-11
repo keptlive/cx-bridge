@@ -87,17 +87,28 @@ class ActivityTests(test_bridge.BridgeTestCase):
         ])))
         self.fixture_job("agy", "".join(map(line, [
             {"event": "step_update", "step_update": {
-                "step_type": "tool", "state": state, "tool_info": {
-                    "name": tool_name, "parameters": {param_key: path},
-                    "error": error, "output": "PRIVATE AGY TEXT",
+                "step_type": "tool", "state": "DONE", "tool_info": {
+                    "name": "update_steps",
+                    "parameters": {"steps": [
+                        {"title": "Inspect code", "status": "done"},
+                        {"title": "Run tests", "status": "in_progress"},
+                    ]},
                 },
-            }}
-            for state, tool_name, param_key, path, error in (
-                ("ACTIVE", "view_file", "AbsolutePath", "pending.md", None),
-                ("DONE", "view_file", "AbsolutePath", "agy.md", None),
-                ("DONE", "read_file", "Path", "agy-read.md", None),
-                ("DONE", "view_file", "AbsolutePath", "error.md", {"type": "failed"}),
-            )
+            }},
+            *[
+                {"event": "step_update", "step_update": {
+                    "step_type": "tool", "state": state, "tool_info": {
+                        "name": tool_name, "parameters": {param_key: path},
+                        "error": error, "output": "PRIVATE AGY TEXT",
+                    },
+                }}
+                for state, tool_name, param_key, path, error in (
+                    ("ACTIVE", "view_file", "AbsolutePath", "pending.md", None),
+                    ("DONE", "view_file", "AbsolutePath", "agy.md", None),
+                    ("DONE", "read_file", "Path", "agy-read.md", None),
+                    ("DONE", "view_file", "AbsolutePath", "error.md", {"type": "failed"}),
+                )
+            ],
         ])))
         self.fixture_job("acp", "".join(map(line, [
             {"method": "session/update", "params": {"update": {
@@ -122,6 +133,10 @@ class ActivityTests(test_bridge.BridgeTestCase):
         ):
             self.assertEqual([(r["path"], r["evidence"]) for r in tasks[target]["files_read"]],
                              [(path, "provider_reported") for path in paths])
+        self.assertEqual(
+            tasks["agy"]["plan"],
+            [{"text": "Inspect code", "completed": True}, {"text": "Run tests", "completed": False}],
+        )
         self.assertNotIn("PRIVATE", json.dumps(snapshot))
 
     def test_follow_observes_a_running_job_partial_event_and_completion(self):

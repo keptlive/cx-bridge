@@ -34,7 +34,7 @@ def main():
         version = subprocess.run(
             [str(executable), "--version"], check=True, capture_output=True, text=True, env=env, cwd=root
         ).stdout.strip()
-        if version != "0.4.0":
+        if version != "0.5.0":
             raise RuntimeError(f"Unexpected installed package version: {version}")
         config = {
             "version": 1,
@@ -96,7 +96,7 @@ def main():
         if fw_res["job"]["status"] != "succeeded" or "wheel-acp" not in fw_res["result"]:
             raise RuntimeError("ACP -> Python framework handoff failed")
 
-        # Verify inline message + Claude hook roundtrip via installed console binary.
+        # Verify inline message + Claude and Antigravity hook roundtrips via installed console binary.
         call("say", "--to", "claude", "--from", "agy", "--json", "Inline smoke note")
         hook_out = call(
             "hook",
@@ -105,6 +105,18 @@ def main():
         )
         if "Inline smoke note" not in hook_out["hookSpecificOutput"]["additionalContext"]:
             raise RuntimeError("Hook did not deliver inline smoke note")
+
+        call("say", "--to", "agy", "--from", "claude", "--json", "Reply back to AGY orchestrator")
+        agy_hook = call(
+            "hook",
+            "agy",
+            stdin_text=json.dumps(
+                {"conversationId": "smoke-agy-1", "workspacePaths": [str(root)], "hookEventName": "PreInvocation"}
+            ),
+        )
+        injected = agy_hook.get("injectSteps", [{}])[0].get("systemMessage", {}).get("systemMessage", "")
+        if "Reply back to AGY orchestrator" not in injected:
+            raise RuntimeError("AGY hook did not deliver inline peer reply")
 
         failed = call("run", "--workspace", "project", "--json", "MALFORMED_ITEM", expected=1)
         if failed["job"]["status"] != "failed" or failed["job"]["session"] != "salvaged-session":

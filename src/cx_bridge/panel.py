@@ -38,8 +38,8 @@ class Panel:
     def scan_workspace(self, workspace, target=None):
         config = self.config
         if target is not None:
-            if target not in config["targets"] or config["targets"][target]["kind"] not in ("codex", "claude"):
-                raise BridgeError("Select a Codex or Claude Code profile")
+            if target not in config["targets"] or config["targets"][target]["kind"] not in ("codex", "claude", "agy"):
+                raise BridgeError("Select a Codex, Claude Code, or Antigravity profile")
             config = {**config, "targets": {target: config["targets"][target]}}
         paths = {name: self.path_for(workspace, name) for name in config["targets"]}
         if not self.scan_lock.acquire(blocking=False):
@@ -85,7 +85,7 @@ class Panel:
         package = read_package(payload.get("package"))
         target = payload.get("target")
         if not isinstance(target, str):
-            raise BridgeError("Select a Codex or Claude Code profile")
+            raise BridgeError("Select a Codex, Claude Code, or Antigravity profile")
         cwd = self.path_for(workspace, target)
         if cwd is None:
             raise BridgeError("The selected profile has no directory in this workspace")

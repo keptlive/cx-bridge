@@ -147,12 +147,20 @@ class JobActivity:
                     self.active_tools[step_id] = name
                 elif step.get("state") in ("DONE", "ERROR"):
                     self.active_tools.pop(step_id, None)
-            if step.get("state") == "DONE" and step.get("step_type") == "tool" and not tool.get("error"):
+            if step.get("step_type") == "tool" and not tool.get("error"):
                 params = obj(tool.get("parameters"))
-                if name == "view_file":
-                    self.read(params.get("AbsolutePath"), "view_file", "provider_reported")
-                elif name == "read_file":
-                    self.read(params.get("Path"), "read_file", "provider_reported")
+                if name == "update_steps" and step.get("state") in ("ACTIVE", "DONE"):
+                    steps = [
+                        {"text": obj(s)["title"], "completed": obj(s).get("status") == "done"}
+                        for s in array(params.get("steps")) if string(obj(s).get("title"))
+                    ]
+                    if steps:
+                        self.plan = steps
+                if step.get("state") == "DONE":
+                    if name == "view_file":
+                        self.read(params.get("AbsolutePath"), "view_file", "provider_reported")
+                    elif name == "read_file":
+                        self.read(params.get("Path"), "read_file", "provider_reported")
         elif self.kind == "acp":
             if event.get("id") == 2:
                 self.session = string(obj(event.get("result")).get("sessionId")) or self.session
@@ -266,7 +274,7 @@ def board(root, read_record, *, job_file=None, target=None, group=None, limit=25
     for file, job in jobs:
         activity, coverage = activity_for(file, job, cache)
         task = {key: job.get(key) for key in (
-            "id", "name", "target", "kind", "status", "mode", "model", "effort", "cwd",
+            "id", "name", "target", "kind", "status", "mode", "model", "effort", "agent", "cwd",
             "workspace", "group", "parent", "source_job", "started_at", "finished_at", "error",
         )}
         task["session"] = job.get("session") or activity.session

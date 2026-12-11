@@ -137,10 +137,10 @@ def load_config(path):
             target["output_format"] = out_fmt
         if target.get("path_style", "native") not in ("native", "windows", "wsl"):
             raise BridgeError(f"Target {name}: unsupported path_style")
-        for option in ("model", "effort", "home", "bin_dir", "wsl_distro"):
+        for option in ("model", "effort", "agent", "home", "bin_dir", "wsl_distro"):
             if option in target and (not isinstance(target[option], str) or not target[option] or "\0" in target[option]):
                 raise BridgeError(f"Target {name}: {option} must be a nonempty string")
-        for flag_safe in ("model", "effort", "wsl_distro"):
+        for flag_safe in ("model", "effort", "agent", "wsl_distro"):
             if flag_safe in target and target[flag_safe].startswith("-"):
                 raise BridgeError(f"Target {name}: {flag_safe} cannot start with '-'")
         env = target.get("env", {})
@@ -185,8 +185,10 @@ def load_config(path):
     return cfg
 
 
-def provider_env(target):
-    extra = target.get("env", {})
+def provider_env(target, extra_env=None):
+    extra = dict(target.get("env", {}))
+    if extra_env:
+        extra.update(extra_env)
     env = {**os.environ, **extra}
     if os.name == "nt" and target.get("path_style") == "wsl" and extra:
         existing = [part for part in env.get("WSLENV", "").split(":") if part]
@@ -320,6 +322,7 @@ def summarize_targets(cfg):
             "default": name == cfg["default_target"],
             "model": target.get("model"),
             "effort": target.get("effort"),
+            "agent": target.get("agent"),
             "path_style": target.get("path_style", "native"),
             "ide_chat": "chat_command" in target,
         }
@@ -327,14 +330,17 @@ def summarize_targets(cfg):
     ]
 
 
-def build_command(target, cwd, mode, model=None, effort=None, session=None, prompt=None):
+def build_command(target, cwd, mode, model=None, effort=None, session=None, prompt=None, agent=None):
     cmd = resolve_command(target)
     model = model or target.get("model")
     effort = effort or target.get("effort")
+    agent = agent or target.get("agent")
     if model is not None and (not isinstance(model, str) or not model or "\0" in model or model.startswith("-")):
         raise BridgeError("Invalid model name (must be nonempty and not start with '-')")
     if effort is not None and (not isinstance(effort, str) or not effort or "\0" in effort or effort.startswith("-")):
         raise BridgeError("Invalid effort value (must be nonempty and not start with '-')")
+    if agent is not None and (not isinstance(agent, str) or not agent or "\0" in agent or agent.startswith("-")):
+        raise BridgeError("Invalid agent name (must be nonempty and not start with '-')")
     if session is not None:
         validate_thread(session)
     if target["kind"] == "codex":
@@ -376,6 +382,8 @@ def build_command(target, cwd, mode, model=None, effort=None, session=None, prom
             cmd += ["--model", model]
         if effort:
             cmd += ["--effort", effort]
+        if agent:
+            cmd += ["--agent", agent]
         if session:
             cmd += ["--conversation", session]
     elif target["kind"] == "acp":
@@ -431,6 +439,8 @@ def build_command(target, cwd, mode, model=None, effort=None, session=None, prom
             cmd += ["--model", model]
         if effort:
             cmd += ["--effort", effort]
+        if agent:
+            cmd += ["--agent", agent]
         if session:
             cmd += ["--resume", session]
     return cmd
@@ -780,8 +790,9 @@ def run_job(args, cfg, explicit_session=None):
         validate_thread(resume_session)
     model = getattr(args, "model", None) or (parent.get("model") if parent else None) or target.get("model")
     effort = getattr(args, "effort", None) or (parent.get("effort") if parent else None) or target.get("effort")
+    agent = getattr(args, "agent", None) or (parent.get("agent") if parent else None) or target.get("agent")
     full_prompt = PREAMBLE + prompt
-    command = build_command(target, cwd, mode, model, effort, resume_session, prompt=full_prompt)
+    command = build_command(target, cwd, mode, model, effort, resume_session, prompt=full_prompt, agent=agent)
     exec_command, popen_cwd = wrap_host_command(command, target, cwd)
     timeout = positive(getattr(args, "timeout", None) or cfg["timeout"])
     date = datetime.now(timezone.utc)
@@ -806,6 +817,7 @@ def run_job(args, cfg, explicit_session=None):
         "mode": mode,
         "model": model,
         "effort": effort,
+        "agent": agent,
         "parent": parent["id"] if parent else None,
         "workspace": parent.get("workspace") if parent else getattr(args, "workspace", None),
         "source_job": source["id"] if source else None,
@@ -858,7 +870,15 @@ def run_job(args, cfg, explicit_session=None):
                     )
                 else:
                     stdin_payload = full_prompt
-                code, state = invoke(exec_command, popen_cwd, stdin_payload, directory, timeout, env=provider_env(target))
+                headless_env = {"CX_BRIDGE_HEADLESS": "1"} if target["kind"] == "agy" else None
+                code, state = invoke(
+                    exec_command,
+                    popen_cwd,
+                    stdin_payload,
+                    directory,
+                    timeout,
+                    env=provider_env(target, extra_env=headless_env),
+                )
             out_fmt = target.get("output_format")
             try:
                 session, result, complete = parse_events(
@@ -1268,15 +1288,43 @@ def _collect_target_threads(cfg, name):
                     except (ValueError, KeyError, TypeError):
                         continue
 
-    if kind == "agy" and "chat_command" in target:
-        seen["ide"] = {
-            "id": "ide",
-            "target": name,
-            "kind": kind,
-            "updated_at": "",
-            "thread_name": "Antigravity IDE active chat window",
-            "source": "chat_command",
-        }
+    if kind == "agy":
+        if "chat_command" in target:
+            seen["ide"] = {
+                "id": "ide",
+                "target": name,
+                "kind": kind,
+                "updated_at": "",
+                "thread_name": "Antigravity IDE active chat window",
+                "source": "chat_command",
+            }
+        try:
+            cmd, popen_cwd = wrap_host_command(
+                resolve_command(target) + ["conversations", "list", "--limit", "0"],
+                target,
+            )
+            res = subprocess.run(cmd, env=provider_env(target), stdin=subprocess.DEVNULL, capture_output=True, timeout=5, cwd=popen_cwd)
+            if res.returncode == 0 and res.stdout.strip():
+                conv_re = re.compile(
+                    r"^([a-zA-Z0-9][a-zA-Z0-9_-]{7,127})\s+\S+(?:\s+[KMGT]?i?B)?\s+"
+                    r"(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\s+(\S+)\s*(.*)$"
+                )
+                for line in res.stdout.decode("utf-8", errors="replace").splitlines():
+                    match = conv_re.match(line.strip())
+                    if match:
+                        sid, modified, status, title = match.groups()
+                        if sid.upper() != "ID" and not sid.startswith("-"):
+                            label = f"[{status}] {title.strip()}" if title.strip() else f"[{status}]"
+                            seen[sid] = {
+                                "id": sid,
+                                "target": name,
+                                "kind": kind,
+                                "updated_at": modified,
+                                "thread_name": label,
+                                "source": "agy_conversations",
+                            }
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
 
     if kind == "claude":
         try:
@@ -1547,6 +1595,7 @@ def parser():
         cmd.add_argument("--to", dest="target", required=name == "handoff")
         cmd.add_argument("-m", "--model")
         cmd.add_argument("-e", "--effort")
+        cmd.add_argument("--agent", help="Custom agent name for Antigravity or Claude targets")
         cmd.add_argument("-n", "--name", default=name)
         cmd.add_argument("--timeout", type=positive)
         cmd.add_argument("--group", help="Label related jobs and messages for the activity board")
@@ -1619,8 +1668,8 @@ def parser():
     inb.add_argument("--all", action="store_true", help="Include delivered and acknowledged messages")
     inb.add_argument("--limit", type=bounded_count, default=25)
     inb.add_argument("--json", action="store_true")
-    hk = sub.add_parser("hook", help="Run a live inline session hook handler (claude, gemini, or generic)")
-    hk.add_argument("provider", choices=("claude", "gemini", "generic"))
+    hk = sub.add_parser("hook", help="Run a live inline session hook handler (agy, claude, gemini, or generic)")
+    hk.add_argument("provider", choices=("agy", "antigravity", "claude", "gemini", "generic"))
     hk.add_argument("--to", dest="target")
     hk.add_argument("--allow-stop-chain", action="store_true")
     mcp_cmd = sub.add_parser("mcp", help="Serve cx-bridge tools over stdio JSON-RPC 2.0 (Model Context Protocol)")
@@ -1648,14 +1697,15 @@ def main(argv=None):
             return serve_mcp(sys.modules[__name__], path, allow_write=args.allow_write, identity=args.identity)
         cfg = load_config(path)
         if args.command == "hook":
-            default_hook_target = args.provider if args.provider in cfg["targets"] else cfg["default_target"]
+            hook_provider = "agy" if args.provider == "antigravity" else args.provider
+            default_hook_target = hook_provider if hook_provider in cfg["targets"] else cfg["default_target"]
             target_name = args.target or default_hook_target
             if target_name not in cfg["targets"]:
                 return 0
             raw = sys.stdin.buffer.read(MAX_HOOK_INPUT_BYTES + 1)
             output = handle_hook(
                 jobs_root(cfg),
-                provider=args.provider,
+                provider=hook_provider,
                 target=target_name,
                 target_kind=cfg["targets"][target_name]["kind"],
                 raw_stdin=raw,

@@ -68,6 +68,71 @@ with zero shell interpolation. Notice also that invoking `Antigravity IDE.exe` +
 `cli.js` directly with `ELECTRON_RUN_AS_NODE=1` avoids `.cmd` batch wrappers on
 Windows.
 
+## Driving with Antigravity (`agy`) as the Orchestrator
+
+Antigravity CLI, Desktop App, and IDE have full first-class parity with Claude
+Code and Codex—making it straightforward to use Antigravity as your primary
+orchestrator delegating tasks to Claude Code, Codex, ACP agents, or additional
+Antigravity sessions:
+
+1. **Register `cx-bridge` as an MCP server in Antigravity** (note the `--`
+   before the command so `--identity` is passed to `cx-bridge`, not `agy`):
+
+   ```sh
+   agy mcp add cx-bridge -- cx-bridge mcp --identity agy
+   ```
+
+   Pass `--allow-write` after `--identity agy` only if you want Antigravity to
+   request workspace-write tasks on peer agents through MCP.
+
+2. **Receive live inline messages from Claude Code and Codex inside Antigravity**
+   by adding `cx-bridge hook agy` to `~/.gemini/config/hooks.json` (global) or
+   `<workspace>/.agents/hooks.json` (project-scoped):
+
+   ```json
+   {
+     "cx-bridge-inbox": {
+       "SessionStart": [
+         {
+           "hooks": [{"type": "command", "command": "cx-bridge hook agy", "timeout": 5}]
+         }
+       ],
+       "PreInvocation": [
+         {
+           "hooks": [{"type": "command", "command": "cx-bridge hook agy", "timeout": 5}]
+         }
+       ],
+       "Stop": [
+         {
+           "hooks": [{"type": "command", "command": "cx-bridge hook agy", "timeout": 5}]
+         }
+       ]
+     }
+   }
+   ```
+
+   * During `SessionStart` and `PreInvocation`, unread messages addressed to
+     `agy` (for the active `conversationId` or workspace) are claimed atomically
+     once and injected via `injectSteps` (`systemMessage`) with explicit
+     untrusted-peer provenance.
+   * On `Stop`, unread messages return `{"decision": "continue", ...}` once to
+     deliver peer replies inline, while `continuationActive` loop-fencing
+     prevents unattended ping-pong loops.
+   * Headless `cx-bridge run --to agy` workers automatically set
+     `CX_BRIDGE_HEADLESS=1`, causing `cx-bridge hook agy` to no-op so background
+     sub-runs never steal messages meant for your interactive Antigravity
+     orchestrator.
+
+3. **Delegate, discover threads, and share agents across all three providers:**
+   * From Antigravity, call MCP tools `bridge_run`, `bridge_resume`,
+     `bridge_handoff`, `bridge_say`, `bridge_inbox`, and `bridge_board` (or run
+     `cx-bridge` commands directly in the terminal).
+   * List live Antigravity conversations alongside Claude and Codex with
+     `cx-bridge threads --all`.
+   * Run `cx-bridge panel -C /path/to/project` to inspect MCP connectors and
+     install shared agents natively into Antigravity
+     (`.agents/agents/<name>/agent.md`), Claude Code, and Codex.
+
 ## Live inline delivery into interactive Claude Code sessions
 
 Interactive Claude Code terminals can receive inline messages from Codex and

@@ -8,7 +8,7 @@ const labels = {
   unavailable: "Unavailable", unverified: "Unverified", connected: "Connected",
   disabled: "Disabled", running: "Running", succeeded: "Succeeded", failed: "Failed",
   timed_out: "Timed out", interrupted: "Interrupted", pending: "Pending",
-  delivered: "Delivered", acknowledged: "Acknowledged",
+  delivered: "Delivered", acked: "Acknowledged", acknowledged: "Acknowledged",
 };
 const state = {
   view: "activity", job: null, activityRequest: 0, previousActivity: "",
@@ -241,14 +241,14 @@ async function scanConnectors() {
   state.report = null;
   for (const id of ["scan", "workspace", "agent-file"]) byId(id).disabled = true;
   renderConnectors();
-  notice("connector-status", "Checking Codex and Claude Code…");
+  notice("connector-status", "Checking Codex, Claude Code, and Antigravity…");
   const payload = { workspace: byId("workspace").value };
   if (state.package !== null) payload.package = state.package;
   try {
     const result = await request("/api/connectors", payload);
     if (ticket !== state.scanRequest) return;
     state.report = result;
-    notice("connector-status", result.profiles.length ? "" : "Add a Codex or Claude Code target to your CX Bridge config.");
+    notice("connector-status", result.profiles.length ? "" : "Add a Codex, Claude Code, or Antigravity target to your CX Bridge config.");
     if (state.package && !byId("destination").value) {
       const profile = result.profiles.find((profile) =>
         result.steps.every((row) => row.target !== profile.target || row.status === "connected"));
@@ -352,7 +352,7 @@ async function start() {
     for (const workspace of settings.workspaces) byId("workspace").add(new Option(workspace, workspace));
     for (const target of settings.targets) {
       byId("activity-target").add(new Option(target.name, target.name));
-      if (target.kind === "codex" || target.kind === "claude") {
+      if (target.kind === "codex" || target.kind === "claude" || target.kind === "agy") {
         byId("destination").add(new Option(labels[target.kind] + (target.name === target.kind ? "" : " · " + target.name), target.name));
       }
     }

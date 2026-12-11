@@ -188,6 +188,41 @@ def get_claude(cli, target, cwd):
     return rows, not rows and "No MCP servers configured" not in output
 
 
+def get_agy(cli, target, cwd):
+    cmd, process_cwd = cli.wrap_host_command(cli.resolve_command(target) + ["mcp", "list"], target, cwd)
+    result = subprocess.run(cmd, cwd=process_cwd, env=cli.provider_env(target), stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=25, check=True)
+    rows = []
+    output = result.stdout.decode("utf-8", errors="replace")
+    saw_header = False
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 3)
+        if len(parts) >= 3 and parts[0].upper() == "NAME" and parts[1].upper() == "TYPE" and parts[2].upper() == "STATUS":
+            saw_header = True
+            continue
+        if len(parts) < 3:
+            continue
+        name, transport, raw_status = parts[0], parts[1].lower(), parts[2].lower()
+        endpoint = parts[3].strip() if len(parts) > 3 else ""
+        if transport not in ("stdio", "http", "sse", "streamable-http") or not SAFE_NAME.fullmatch(name):
+            continue
+        if raw_status in ("enabled", "connected", "active"):
+            state = "connected"
+        elif raw_status == "disabled":
+            state = "disabled"
+        elif raw_status in ("auth", "auth_needed", "needs_auth", "unauthenticated"):
+            state = "sign_in"
+        else:
+            state = "unavailable"
+        url = endpoint if endpoint.startswith(("http://", "https://")) else None
+        rows.append({"name": name, "service": service_id(name, url), "source": "MCP", "status": state})
+    incomplete = not rows and not saw_header and "no mcp servers" not in output.lower()
+    return rows, incomplete
+
+
 def scan(cli, cfg, workspaces):
     def scan_target(name, target):
         provider = target["kind"]
@@ -196,7 +231,8 @@ def scan(cli, cfg, workspaces):
         try:
             if cwd is None:
                 raise BridgeError("Workspace unavailable")
-            rows, incomplete = (get_codex if provider == "codex" else get_claude)(cli, target, cwd)
+            scanner = {"codex": get_codex, "claude": get_claude, "agy": get_agy}[provider]
+            rows, incomplete = scanner(cli, target, cwd)
         except (BridgeError, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
             incomplete = True
         style = target.get("path_style", "native")
@@ -206,7 +242,7 @@ def scan(cli, cfg, workspaces):
         return {"target": name, "provider": provider, "terminal": terminal,
                 "incomplete": incomplete, "connectors": rows}
 
-    targets = [(name, target) for name, target in cfg["targets"].items() if target["kind"] in ("codex", "claude")]
+    targets = [(name, target) for name, target in cfg["targets"].items() if target["kind"] in ("codex", "claude", "agy")]
     with ThreadPoolExecutor(max_workers=min(4, max(1, len(targets)))) as pool:
         futures = [pool.submit(scan_target, name, target) for name, target in targets]
         return [future.result() for future in futures]
@@ -217,29 +253,37 @@ def setup_steps(report, requested=()):
     if not requested:
         service_ids.update(SERVICES)
         service_ids.update(row["service"] for profile in report for row in profile["connectors"])
+    clients = {"codex": "Codex", "claude": "Claude Code", "agy": "Antigravity"}
     results = []
     for service in sorted(service_ids):
         label, url, _ = SERVICES.get(service, (service, None, ()))
         for profile in report:
             matches = [row for row in profile["connectors"] if row["service"] == service]
             connected = [row for row in matches if row["status"] == "connected"]
-            actionable = [row for row in matches if row["status"] in ("sign_in", "approval")]
+            actionable = [row for row in matches if row["status"] in ("sign_in", "approval", "disabled")]
             row = (connected or actionable or matches or [None])[0]
             provider = profile["provider"]
             state = row["status"] if row else ("unverified" if profile["incomplete"] else "missing")
             name = row["name"] if row else service
-            client = "Codex" if provider == "codex" else "Claude Code"
+            client = clients.get(provider, provider)
             terminal = profile["terminal"]
             command_detail = (f"Run in a {terminal} terminal for {client}, then scan again." if terminal != "local"
                               else f"Run in a terminal for {client}, then scan again.")
             command = None
-            if state == "sign_in" and SAFE_NAME.fullmatch(name):
+            if state == "sign_in" and provider in ("codex", "claude") and SAFE_NAME.fullmatch(name):
                 exe = "codex" if provider == "codex" else "claude"
                 command = f"{exe} mcp login {name}"
                 detail = command_detail
+            elif state == "disabled" and provider == "agy" and SAFE_NAME.fullmatch(name):
+                command = f"agy mcp enable {name}"
+                detail = command_detail
             elif state == "missing" and url and SAFE_NAME.fullmatch(service):
-                command = (f"codex mcp add {service} --url {url}" if provider == "codex"
-                           else f"claude mcp add --transport http --scope user {service} {url}")
+                if provider == "codex":
+                    command = f"codex mcp add {service} --url {url}"
+                elif provider == "agy":
+                    command = f"agy mcp add {service} {url}"
+                else:
+                    command = f"claude mcp add --transport http --scope user {service} {url}"
                 detail = command_detail
             elif state in ("approval", "sign_in", "disabled", "unavailable", "unverified") or not row:
                 command = "/apps" if provider == "codex" and (not row or row["source"] == "Codex app") else "/mcp"
@@ -286,12 +330,16 @@ def install_agent(package, profile, workspace):
     if any(row["status"] != "connected" for row in required):
         raise BridgeError("Complete connector setup for this client before installing the agent")
     workspace = Path(workspace).resolve()
-    directory = workspace / (".codex" if provider == "codex" else ".claude") / "agents"
+    if provider == "agy":
+        directory = workspace / ".agents" / "agents" / package["name"]
+        path = directory / "agent.md"
+    else:
+        directory = workspace / (".codex" if provider == "codex" else ".claude") / "agents"
+        ext = ".toml" if provider == "codex" else ".md"
+        path = directory / (package["name"] + ext)
     if directory.resolve() != directory:
         raise BridgeError("The agent directory must be inside the workspace and cannot be a symlink")
     directory.mkdir(parents=True, exist_ok=True)
-    ext = ".toml" if provider == "codex" else ".md"
-    path = directory / (package["name"] + ext)
     def quote(value):
         return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
     instructions = package["instructions"]
@@ -302,6 +350,13 @@ def install_agent(package, profile, workspace):
             ) + "."
         content = (f"name = {quote(package['name'])}\ndescription = {quote(package['description'])}\n"
                    f"developer_instructions = {quote(instructions)}\n")
+    elif provider == "agy":
+        if required:
+            instructions += "\n\nUse these configured MCP servers: " + ", ".join(
+                row["name"] for row in required
+            ) + "."
+        frontmatter = f"name: {quote(package['name'])}\ndescription: {quote(package['description'])}\n"
+        content = "---\n" + frontmatter + "---\n\n" + instructions + "\n"
     else:
         frontmatter = f"name: {quote(package['name'])}\ndescription: {quote(package['description'])}\n"
         if required:

@@ -410,6 +410,8 @@ def ack_message(root, query):
 def handle_hook(root, *, provider, target, target_kind=None, raw_stdin=b"", allow_stop_chain=False):
     if len(raw_stdin) > MAX_HOOK_INPUT_BYTES:
         return None
+    if provider == "antigravity":
+        provider = "agy"
     payload = {}
     if raw_stdin and raw_stdin.strip():
         try:
@@ -422,16 +424,25 @@ def handle_hook(root, *, provider, target, target_kind=None, raw_stdin=b"", allo
     elif provider != "generic":
         return None
 
-    session_id = payload.get("session_id") or payload.get("sessionId")
-    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    session_id = payload.get("session_id") or payload.get("sessionId") or payload.get("conversationId")
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) and payload.get("cwd").strip() else None
+    if cwd is None and isinstance(payload.get("workspacePaths"), list):
+        first_ws = next((p for p in payload["workspacePaths"] if isinstance(p, str) and p.strip()), None)
+        if first_ws:
+            cwd = first_ws
     event_name = (
         payload.get("hook_event_name")
         if isinstance(payload.get("hook_event_name"), str)
+        else payload.get("hookEventName")
+        if isinstance(payload.get("hookEventName"), str)
         else payload.get("event")
         if isinstance(payload.get("event"), str)
         else ""
     )
-    stop_active = bool(payload.get("stop_hook_active"))
+    if provider == "agy" and os.environ.get("CX_BRIDGE_HEADLESS") == "1":
+        # Headless cx-bridge sub-runs must never steal interactive inbox items.
+        return {"decision": "allow"} if event_name == "PreToolUse" else {}
+    stop_active = bool(payload.get("stop_hook_active") or payload.get("continuationActive"))
     effective_kind = target_kind or (provider if provider in ALLOWED_KINDS else "generic")
     if isinstance(session_id, str) and session_id and not session_id.startswith("-"):
         record_session_heartbeat(root, target=target, kind=effective_kind, session_id=session_id, cwd=cwd, event=event_name)
@@ -441,6 +452,15 @@ def handle_hook(root, *, provider, target, target_kind=None, raw_stdin=b"", allo
             return None
         if event_name == "Stop" and stop_active and not allow_stop_chain:
             return None
+    elif provider == "agy":
+        if event_name == "PreToolUse":
+            return {"decision": "allow"}
+        if event_name == "PostToolUse":
+            return {}
+        if event_name not in ("SessionStart", "PreInvocation", "PostInvocation", "Stop"):
+            return {}
+        if event_name == "Stop" and stop_active and not allow_stop_chain:
+            return {}
     elif provider == "gemini":
         if event_name not in ("BeforeAgent", "AfterTool", "BeforeTool", "SessionStart", "AfterAgent"):
             return None
@@ -459,12 +479,16 @@ def handle_hook(root, *, provider, target, target_kind=None, raw_stdin=b"", allo
         enforce_msg_cwd=True,
     )
     if not claimed:
-        return None
+        return {} if provider == "agy" else None
     context_text = "\n\n".join(format_provenance(m) for m in claimed)
     if provider == "claude":
         if event_name == "Stop":
             return {"decision": "block", "reason": context_text}
         return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": context_text}}
+    if provider == "agy":
+        if event_name == "Stop":
+            return {"decision": "continue", "reason": context_text}
+        return {"injectSteps": [{"systemMessage": {"systemMessage": context_text}}]}
     if provider == "gemini":
         if event_name == "AfterAgent":
             return {"decision": "block", "reason": context_text}

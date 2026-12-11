@@ -22,6 +22,12 @@ if "--help" in args or "--version" in args:
 if "agents" in args and "--json" in args:
     print(json.dumps([{"session_id": "claude-bg-session", "name": "fixture-bg", "updated_at": "2026-11-13T00:00:00Z"}]))
     raise SystemExit(0)
+if kind == "agy" and args[:2] == ["conversations", "list"]:
+    print("Saved conversations: 2 (total 12.4 MB)\n")
+    print("ID                                    SIZE     MODIFIED          STATUS  TITLE")
+    print("35952828-813c-4064-bec1-55bcba000fef  10.2 MB  2026-12-11 15:56  active  Orchestrator Session")
+    print("ea017a44-48d1-470a-8425-3f279e85ca63  2.2 MB   2026-12-10 01:26  idle    (untitled)")
+    raise SystemExit(0)
 if kind == "custom_say":
     msg = sys.stdin.buffer.read().decode("utf-8")
     Path(os.environ["FAKE_CUSTOM_SAY_FILE"]).write_text(json.dumps({"args": args, "msg": msg}), encoding="utf-8")
@@ -130,6 +136,8 @@ elif kind == "agy":
             "conversation_id": sid,
             "permission_mode": args[args.index("--mode") + 1] if "--mode" in args else "plan",
             "print_flag": agy_used_print_flag,
+            "headless_env": os.environ.get("CX_BRIDGE_HEADLESS", ""),
+            "agent": args[args.index("--agent") + 1] if "--agent" in args else None,
         },
     })
     emit({"event": "step_update", "step_update": {"conversation_id": sid, "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": answer_text}})
