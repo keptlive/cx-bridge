@@ -26,7 +26,6 @@ from .inbox import (
     atomic_write_json,
     enqueue_message,
     format_provenance,
-    handle_claude_hook,
     handle_hook,
     list_messages,
     list_session_heartbeats,
@@ -988,6 +987,7 @@ def _wake_session_turn(cfg, target_name, thread, prompt, write=False, cwd=None,
                 target=None,
                 model=None,
                 effort=None,
+                agent=None,
                 name="say-wake",
                 group=group,
                 timeout=timeout,
@@ -1458,7 +1458,7 @@ def doctor(cfg, timeout=15):
                 if not probes:
                     checks["executable"] = True
             else:
-                probes = [("version", ["--version"]), ("run", ["--help"]), ("resume", ["--help"])]
+                probes = [("version", ["--version"]), ("run", ["--help"])]
             for label, suffix in probes:
                 try:
                     probe_cmd, popen_cwd = wrap_host_command(command + suffix, target)
@@ -1471,7 +1471,9 @@ def doctor(cfg, timeout=15):
                         checks["required_flags"] = all(
                             flag in help_bytes
                             for flag in (
+                                b"-p",
                                 b"--output-format",
+                                b"--disable-slash-commands",
                                 b"--strict-mcp-config",
                                 b"--setting-sources",
                                 b"--tools",
@@ -1480,6 +1482,9 @@ def doctor(cfg, timeout=15):
                         )
                         if not checks["required_flags"]:
                             issues["required_flags"] = "missing_required_flags"
+                        checks["resume"] = response.returncode == 0 and b"--resume" in help_bytes
+                        if not checks["resume"]:
+                            issues["resume"] = "missing_resume_flag" if response.returncode == 0 else "exit:" + str(response.returncode)
                     if label == "run" and target["kind"] == "agy":
                         checks["required_flags"] = all(
                             flag in help_bytes
@@ -1497,6 +1502,9 @@ def doctor(cfg, timeout=15):
                         )
                         if not checks["required_flags"]:
                             issues["required_flags"] = "missing_required_flags"
+                        checks["resume"] = response.returncode == 0 and b"--conversation" in help_bytes
+                        if not checks["resume"]:
+                            issues["resume"] = "missing_conversation_flag" if response.returncode == 0 else "exit:" + str(response.returncode)
                 except subprocess.TimeoutExpired:
                     checks[label] = False
                     issues[label] = "timeout"
@@ -1572,7 +1580,7 @@ def bounded_count(value):
 
 
 def parser():
-    p = argparse.ArgumentParser(description="Three-way Claude Code / Codex / Antigravity bridge")
+    p = argparse.ArgumentParser(description="Zero-dependency bridge across Antigravity, Claude Code, Codex, ACP, and agent frameworks")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--config", type=Path, default=config_path())
     sub = p.add_subparsers(dest="command", required=True)

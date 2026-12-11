@@ -10,7 +10,10 @@ from http.server import ThreadingHTTPServer
 
 from cx_bridge import cli
 from cx_bridge.panel import Panel, PanelHandler
-import test_bridge
+try:
+    import test_bridge
+except ImportError:
+    from tests import test_bridge
 
 
 class PanelTests(unittest.TestCase):

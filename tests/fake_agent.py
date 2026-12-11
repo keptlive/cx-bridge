@@ -14,7 +14,7 @@ if "--help" in args or "--version" in args:
     if "chat" in args and os.environ.get("FAKE_NO_CHAT"):
         raise SystemExit(2)
     help_line = (
-        "fake 1.0 -p --print --output-format --strict-mcp-config --setting-sources --tools "
+        "fake 1.0 -p --print --resume --output-format --strict-mcp-config --setting-sources --tools "
         "--permission-mode --input-format --disable-slash-commands --mode --sandbox --conversation --add-dir"
     )
     print(help_line, file=sys.stderr if kind == "agy" else sys.stdout)

@@ -8,8 +8,12 @@ import sys
 import time
 from unittest.mock import patch
 
-import test_bridge
-from test_bridge import SRC_ROOT
+try:
+    import test_bridge
+    from test_bridge import SRC_ROOT
+except ImportError:
+    from tests import test_bridge
+    from tests.test_bridge import SRC_ROOT
 
 
 def line(payload):

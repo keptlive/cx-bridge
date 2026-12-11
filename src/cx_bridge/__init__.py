@@ -1,5 +1,5 @@
 """Portable Claude Code, Codex, Antigravity, ACP, and multi-framework agent bridge."""
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 
 def __getattr__(name):

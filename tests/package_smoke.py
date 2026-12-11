@@ -34,7 +34,7 @@ def main():
         version = subprocess.run(
             [str(executable), "--version"], check=True, capture_output=True, text=True, env=env, cwd=root
         ).stdout.strip()
-        if version != "0.5.0":
+        if version != "0.5.1":
             raise RuntimeError(f"Unexpected installed package version: {version}")
         config = {
             "version": 1,

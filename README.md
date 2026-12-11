@@ -51,7 +51,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 To verify the installed console entry point from a clean environment, build a
 wheel with `python -m pip wheel --no-deps --wheel-dir dist .`, then run
-`python tests/package_smoke.py dist/cx_agent_bridge-0.5.0-py3-none-any.whl`.
+`python tests/package_smoke.py dist/cx_agent_bridge-0.5.1-py3-none-any.whl`.
 The smoke test uses deterministic fixtures, so it consumes no model usage.
 
 ## Google Antigravity Compliance
@@ -101,7 +101,7 @@ an automatically discovered configuration in an untrusted project.
 Targets are names (`kind` is `"codex"`, `"claude"`, `"agy"` / `"antigravity"`,
 `"acp"` for Agent Client Protocol servers, or `"generic"` / `"framework"` /
 `"custom"` for Python frameworks and declarative CLIs), so you can define
-multiple profiles such as `codex-work`, `claude-review`, `agy-argon`,
+multiple profiles such as `codex-work`, `claude-review`, `agy-pro`,
 `opencode`, or `langgraph`. Remove any target you do not have installed. See
 [docs/connectors.md](docs/connectors.md) for **LangGraph, CrewAI, AutoGen,
 PydanticAI, ACP (`opencode acp`, `goose acp`), Gemini CLI, and custom CLI**
@@ -141,8 +141,8 @@ Named workspaces can map a logical project to a shared path or per-target paths:
 }
 ```
 
-See [setup examples](docs/setups.md) for cross-OS WSL/Windows, Claude Code live
-hooks, and stdio MCP setups.
+See [setup examples](docs/setups.md) for driving with Antigravity as the
+orchestrator, cross-OS WSL/Windows configs, live hooks, and stdio MCP setups.
 
 ## Commands
 
@@ -159,6 +159,7 @@ hooks, and stdio MCP setups.
 | `mcp [--allow-write] [--identity NAME]` | Serve typed `cx-bridge` tools over stdio JSON-RPC 2.0 (MCP) |
 | `threads [QUERY] [--to TARGET] [--all] [--json]` | List known sessions/threads across Codex, Claude, and Antigravity |
 | `board [--group NAME] [--job ID] [--follow]` | Inspect jobs, peer messages, dispatch receipts, and observed file reads |
+| `panel [-C DIR] [--port PORT]` | Open the loopback local control panel (Activity & Connectors) |
 | `jobs` / `show JOB_ID` | Inspect recent jobs or structured status |
 | `result JOB_ID` / `events JOB_ID --tail 25` | Read the saved result or recent raw provider events |
 | `targets` / `workspaces` | List configured target summaries or workspace mappings |
@@ -215,11 +216,11 @@ bridge config as the workers so the board reads their job and inbox records.
 
 ```sh
 cx-bridge board --follow
-cx-bridge board --group terra-pilot --follow --show-tasks --show-messages
+cx-bridge board --group auth-audit --follow --show-tasks --show-messages
 cx-bridge board --job JOB_ID --json
 ```
 
-Pass `--group terra-pilot` to related `run`, `say`, and `dispatch` calls.
+Pass `--group auth-audit` to related `run`, `say`, and `dispatch` calls.
 `resume` and `handoff` inherit the original job's group unless overridden.
 Use `-n` to give a job a readable assignment name. The board prioritizes
 running jobs, shows model and session when known, and displays live Codex
@@ -287,10 +288,8 @@ network listeners or shell string interpolation:
      scoped job awaiting a unique `DONE.<uuid>.txt` receipt.
    * **Headless conversation (`--wake`) or inbox:** Discover saved
      conversations with `cx-bridge threads --to agy`, resume any
-     `--conversation` UUID synchronously via
-     `agy -p=<prompt> --output-format stream-json` (falling back to
-     `--input-format text` over `stdin` for oversized prompts), or queue into
-     the durable inbox for `cx-bridge inbox` / MCP `bridge_inbox`.
+     `--conversation` UUID synchronously via `agy -p`, or queue into the
+     durable inbox for `cx-bridge inbox` / MCP `bridge_inbox`.
 3. **To Codex (from Claude or Antigravity):**
    * Queues directly via `codex queue [--resume if --wake] --thread THREAD --message ...`
      (with optional `--inbox-only` durable inbox delivery) and records an audit
@@ -305,13 +304,11 @@ authorization.
 
 * **Codex:** `read-only` sandbox by default; `-w` chooses `workspace-write`,
   with `-a never` noninteractive approval denial.
-* **Antigravity (`agy`):** Invokes unmodified `agy -p=<prompt> --output-format stream-json`
-  (falling back to `--input-format text` over `stdin` only for oversized prompts)
-  with `--mode plan --sandbox` by default (read-only research/planning); `-w`
+* **Antigravity (`agy`):** Uses official `agy -p` headless print mode with
+  `--mode plan --sandbox` by default (read-only research/planning); `-w`
   chooses `--mode accept-edits --sandbox` (auto-approve file edits while
-  refusing unapproved commands in headless mode). Never passes
-  `--dangerously-skip-permissions`. Any `denied_actions` or non-`SUCCESS` status
-  marks the job `failed`.
+  refusing unapproved commands). Never passes `--dangerously-skip-permissions`.
+  Any `denied_actions` or non-`SUCCESS` status marks the job `failed`.
 * **Claude Code:** Receives only `Read,Grep,Glob` by default (`Edit,Write` added
   with `-w`), `--permission-mode dontAsk`, empty MCP config, and hooks disabled
   so headless tasks never inherit shell tools or steal interactive inbox items.

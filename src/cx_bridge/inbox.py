@@ -498,14 +498,3 @@ def handle_hook(root, *, provider, target, target_kind=None, raw_stdin=b"", allo
         "messages": [{**m, "framed": format_provenance(m)} for m in claimed],
         "context": context_text,
     }
-
-
-def handle_claude_hook(root, *, target, raw_stdin, allow_stop_chain=False):
-    return handle_hook(
-        root,
-        provider="claude",
-        target=target,
-        target_kind="claude",
-        raw_stdin=raw_stdin,
-        allow_stop_chain=allow_stop_chain,
-    )
