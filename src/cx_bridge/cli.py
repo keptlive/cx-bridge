@@ -39,6 +39,7 @@ from .inbox import (
 from .mcp import serve_mcp
 
 VALID_KINDS = ("codex", "claude", "agy", "acp", "generic")
+AGY_MAX_PRINT_ARG_BYTES = 16 * 1024
 GENERIC_ALIASES = ("custom", "command", "framework")
 GENERIC_ARG_LIST_KEYS = (
     "read_only_args",
@@ -326,7 +327,7 @@ def summarize_targets(cfg):
     ]
 
 
-def build_command(target, cwd, mode, model=None, effort=None, session=None):
+def build_command(target, cwd, mode, model=None, effort=None, session=None, prompt=None):
     cmd = resolve_command(target)
     model = model or target.get("model")
     effort = effort or target.get("effort")
@@ -349,9 +350,19 @@ def build_command(target, cwd, mode, model=None, effort=None, session=None):
         cmd += ["--skip-git-repo-check", "--json", "-"]
     elif target["kind"] == "agy":
         agy_mode = "accept-edits" if mode == "workspace-write" else "plan"
+        use_print_arg = (
+            isinstance(prompt, str)
+            and bool(prompt)
+            and "\0" not in prompt
+            and len(prompt.encode("utf-8")) <= AGY_MAX_PRINT_ARG_BYTES
+        )
+        if use_print_arg:
+            # Official Antigravity CLI headless print mode (-p=<prompt> prevents leading-dash parsing).
+            cmd += ["-p=" + prompt]
+        else:
+            # Official Antigravity CLI stdin print mode fallback when prompt is omitted or exceeds safe argv size.
+            cmd += ["--input-format", "text"]
         cmd += [
-            "--input-format",
-            "text",
             "--output-format",
             "stream-json",
             "--disable-slash-commands",
@@ -439,9 +450,10 @@ def terminate(process):
 def invoke(command, cwd, prompt, directory, timeout, env=None):
     with (directory / "events.jsonl").open("wb") as events, (directory / "runner.log").open("wb") as log:
         kwargs = {"start_new_session": True} if os.name != "nt" else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-        process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=events, stderr=log, **kwargs)
+        stdin_mode = subprocess.DEVNULL if prompt is None else subprocess.PIPE
+        process = subprocess.Popen(command, cwd=cwd, env=env, stdin=stdin_mode, stdout=events, stderr=log, **kwargs)
         try:
-            process.communicate(prompt.encode("utf-8"), timeout=timeout)
+            process.communicate(None if prompt is None else prompt.encode("utf-8"), timeout=timeout)
         except subprocess.TimeoutExpired:
             terminate(process)
             return 124, "timed_out"
@@ -768,7 +780,8 @@ def run_job(args, cfg, explicit_session=None):
         validate_thread(resume_session)
     model = getattr(args, "model", None) or (parent.get("model") if parent else None) or target.get("model")
     effort = getattr(args, "effort", None) or (parent.get("effort") if parent else None) or target.get("effort")
-    command = build_command(target, cwd, mode, model, effort, resume_session)
+    full_prompt = PREAMBLE + prompt
+    command = build_command(target, cwd, mode, model, effort, resume_session, prompt=full_prompt)
     exec_command, popen_cwd = wrap_host_command(command, target, cwd)
     timeout = positive(getattr(args, "timeout", None) or cfg["timeout"])
     date = datetime.now(timezone.utc)
@@ -803,14 +816,13 @@ def run_job(args, cfg, explicit_session=None):
         "exit_code": None,
     }
     write_json(directory / "job.json", record)
-    (directory / "prompt.txt").write_text(PREAMBLE + prompt, encoding="utf-8")
+    (directory / "prompt.txt").write_text(full_prompt, encoding="utf-8")
     # argv is intentionally not persisted: custom launchers may contain private values.
     print(f"job: {directory}", file=sys.stderr)
     key = name + ":" + (resume_session if resume_session else job_id)
     result = ""
     try:
         with session_lock(root, key):
-            full_prompt = PREAMBLE + prompt
             if target["kind"] == "acp":
                 code, state = invoke_acp(
                     exec_command,
@@ -826,7 +838,9 @@ def run_job(args, cfg, explicit_session=None):
                     env=provider_env(target),
                 )
             else:
-                if target["kind"] == "generic" and target.get("input_format", "bridge-json") == "bridge-json":
+                if target["kind"] == "agy" and any(arg.startswith("-p=") for arg in command):
+                    stdin_payload = None
+                elif target["kind"] == "generic" and target.get("input_format", "bridge-json") == "bridge-json":
                     stdin_payload = (
                         json.dumps(
                             {
@@ -1422,8 +1436,11 @@ def doctor(cfg, timeout=15):
                         checks["required_flags"] = all(
                             flag in help_bytes
                             for flag in (
+                                b"-p",
+                                b"--print",
                                 b"--input-format",
                                 b"--output-format",
+                                b"--disable-slash-commands",
                                 b"--mode",
                                 b"--sandbox",
                                 b"--conversation",

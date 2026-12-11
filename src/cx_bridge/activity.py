@@ -147,9 +147,12 @@ class JobActivity:
                     self.active_tools[step_id] = name
                 elif step.get("state") in ("DONE", "ERROR"):
                     self.active_tools.pop(step_id, None)
-            if (step.get("state") == "DONE" and step.get("step_type") == "tool"
-                    and name == "view_file" and not tool.get("error")):
-                self.read(obj(tool.get("parameters")).get("AbsolutePath"), "view_file", "provider_reported")
+            if step.get("state") == "DONE" and step.get("step_type") == "tool" and not tool.get("error"):
+                params = obj(tool.get("parameters"))
+                if name == "view_file":
+                    self.read(params.get("AbsolutePath"), "view_file", "provider_reported")
+                elif name == "read_file":
+                    self.read(params.get("Path"), "read_file", "provider_reported")
         elif self.kind == "acp":
             if event.get("id") == 2:
                 self.session = string(obj(event.get("result")).get("sessionId")) or self.session

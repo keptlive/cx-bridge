@@ -51,8 +51,31 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 To verify the installed console entry point from a clean environment, build a
 wheel with `python -m pip wheel --no-deps --wheel-dir dist .`, then run
-`python tests/package_smoke.py dist/cx_agent_bridge-0.3.0-py3-none-any.whl`.
+`python tests/package_smoke.py dist/cx_agent_bridge-0.4.0-py3-none-any.whl`.
 The smoke test uses deterministic fixtures, so it consumes no model usage.
+
+## Google Antigravity Compliance
+
+`cx-bridge` is compliant with the **Google Antigravity Additional Terms of
+Service (Section 6)** and the latest Antigravity CLI (`agy`):
+
+* **No direct API calls or OAuth extraction:** `cx-bridge` has zero network API
+  clients and zero runtime dependencies. It never contacts Antigravity backend
+  APIs directly, never reads, extracts, forwards, or proxies OAuth tokens or
+  keychain credentials, never modifies or bypasses the Antigravity runtime, and
+  never pools or shares individual entitlements.
+* **Official supported interfaces only:** Every Antigravity run invokes the
+  user's own unmodified, locally authenticated `agy` binary through interfaces
+  explicitly permitted by Google:
+  * **Headless print mode (`agy -p`):** Launches `agy -p=<prompt> --output-format stream-json --disable-slash-commands --add-dir <cwd> --mode plan|accept-edits --sandbox`
+    (with `--input-format text` stdin fallback only when a prompt exceeds safe
+    cross-OS `argv` length limits).
+  * **Agent Client Protocol (`agy acp`):** Supported natively via `kind: "acp"`.
+  * **Standard extensions & tools:** Stdio MCP (`cx-bridge mcp --identity agy`)
+    and optional official Antigravity IDE CLI chat (`chat_command`).
+* **Explicit user-scoped permissions:** Defaults to read-only `--mode plan --sandbox`,
+  never passes `--dangerously-skip-permissions`, and relies solely on each
+  user's own existing sign-in for authorized tasks.
 
 ## Configure different setups
 
@@ -215,7 +238,7 @@ A delivered inbox message was claimed. An acknowledged message has status
 `acked`. IDs are stable across snapshots.
 
 File reads are derived from existing job event logs. Claude Code `Read`,
-Antigravity `view_file`, and ACP read calls with file locations are shown
+Antigravity `read_file` / `view_file`, and ACP read calls with file locations are shown
 when the provider reports a successful completion. For Codex, the board
 labels simple successful commands such as `cat README.md` and
 `Get-Content -LiteralPath 'README.md' -Raw` as inferred reads. Generic JSONL
@@ -248,7 +271,8 @@ network listeners or shell string interpolation:
      `-w` selects `agent` mode), and `dispatch --to agy ide JOB.md` dispatches a
      scoped job awaiting a unique `DONE.<uuid>.txt` receipt.
    * **Headless conversation (`--wake`) or inbox:** Resume any `--conversation`
-     UUID synchronously via `agy --input-format text --output-format stream-json`,
+     UUID synchronously via `agy -p=<prompt> --output-format stream-json`
+     (falling back to `--input-format text` over `stdin` for oversized prompts),
      or queue into the durable inbox for `cx-bridge inbox` / MCP `bridge_inbox`.
 3. **To Codex (from Claude or Antigravity):**
    * Queues directly via `codex queue [--resume if --wake] --thread THREAD --message ...`
@@ -264,10 +288,13 @@ authorization.
 
 * **Codex:** `read-only` sandbox by default; `-w` chooses `workspace-write`,
   with `-a never` noninteractive approval denial.
-* **Antigravity (`agy`):** `--mode plan --sandbox` by default (read-only
-  research/planning); `-w` chooses `--mode accept-edits --sandbox` (auto-approve
-  file edits while refusing unapproved commands in headless mode). Any
-  `denied_actions` or non-`SUCCESS` status marks the job `failed`.
+* **Antigravity (`agy`):** Invokes unmodified `agy -p=<prompt> --output-format stream-json`
+  (falling back to `--input-format text` over `stdin` only for oversized prompts)
+  with `--mode plan --sandbox` by default (read-only research/planning); `-w`
+  chooses `--mode accept-edits --sandbox` (auto-approve file edits while
+  refusing unapproved commands in headless mode). Never passes
+  `--dangerously-skip-permissions`. Any `denied_actions` or non-`SUCCESS` status
+  marks the job `failed`.
 * **Claude Code:** Receives only `Read,Grep,Glob` by default (`Edit,Write` added
   with `-w`), `--permission-mode dontAsk`, empty MCP config, and hooks disabled
   so headless tasks never inherit shell tools or steal interactive inbox items.

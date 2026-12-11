@@ -88,12 +88,16 @@ class ActivityTests(test_bridge.BridgeTestCase):
         self.fixture_job("agy", "".join(map(line, [
             {"event": "step_update", "step_update": {
                 "step_type": "tool", "state": state, "tool_info": {
-                    "name": "view_file", "parameters": {"AbsolutePath": path},
+                    "name": tool_name, "parameters": {param_key: path},
                     "error": error, "output": "PRIVATE AGY TEXT",
                 },
             }}
-            for state, path, error in (("ACTIVE", "pending.md", None), ("DONE", "agy.md", None),
-                                       ("DONE", "error.md", {"type": "failed"}))
+            for state, tool_name, param_key, path, error in (
+                ("ACTIVE", "view_file", "AbsolutePath", "pending.md", None),
+                ("DONE", "view_file", "AbsolutePath", "agy.md", None),
+                ("DONE", "read_file", "Path", "agy-read.md", None),
+                ("DONE", "view_file", "AbsolutePath", "error.md", {"type": "failed"}),
+            )
         ])))
         self.fixture_job("acp", "".join(map(line, [
             {"method": "session/update", "params": {"update": {
@@ -110,9 +114,14 @@ class ActivityTests(test_bridge.BridgeTestCase):
         tasks = {task["target"]: task for task in snapshot["tasks"]}
         self.assertEqual([r["path"] for r in tasks["codex"]["files_read"]], ["a file.md", r"C:\repo\windows.txt"])
         self.assertTrue(all(r["evidence"] == "inferred_from_command" for r in tasks["codex"]["files_read"]))
-        for target, path in (("claude", "claude.txt"), ("agy", "agy.md"), ("acp", "acp.txt"), ("generic", "generic.md")):
+        for target, paths in (
+            ("claude", ["claude.txt"]),
+            ("agy", ["agy.md", "agy-read.md"]),
+            ("acp", ["acp.txt"]),
+            ("generic", ["generic.md"]),
+        ):
             self.assertEqual([(r["path"], r["evidence"]) for r in tasks[target]["files_read"]],
-                             [(path, "provider_reported")])
+                             [(path, "provider_reported") for path in paths])
         self.assertNotIn("PRIVATE", json.dumps(snapshot))
 
     def test_follow_observes_a_running_job_partial_event_and_completion(self):

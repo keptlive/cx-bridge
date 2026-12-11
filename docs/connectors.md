@@ -95,6 +95,10 @@ over stdio JSON-RPC 2.0 works natively with `run`, `review`, `resume`
 (`session/load`), `handoff`, and `say --wake`:
 
 ```json
+"agy-acp": {
+  "kind": "acp",
+  "command": ["agy", "acp"]
+},
 "opencode": {
   "kind": "acp",
   "command": ["opencode", "acp"]

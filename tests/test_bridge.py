@@ -421,12 +421,20 @@ class BridgeTests(BridgeTestCase):
         self.save()
         cfg = cli.load_config(self.config)
         self.assertEqual(cfg["targets"]["agy"]["kind"], "agy")
-        cmd_ro = cli.build_command(cfg["targets"]["agy"], self.work, "read-only", session="conv-1")
+        cmd_ro = cli.build_command(cfg["targets"]["agy"], self.work, "read-only", session="conv-1", prompt="--help")
+        self.assertIn("-p=--help", cmd_ro)
+        self.assertNotIn("--input-format", cmd_ro)
+        self.assertNotIn("--dangerously-skip-permissions", cmd_ro)
         self.assertEqual(cmd_ro[cmd_ro.index("--mode") + 1], "plan")
         self.assertIn("--sandbox", cmd_ro)
         self.assertEqual(cmd_ro[cmd_ro.index("--conversation") + 1], "conv-1")
-        cmd_rw = cli.build_command(cfg["targets"]["agy"], self.work, "workspace-write")
+        cmd_rw = cli.build_command(cfg["targets"]["agy"], self.work, "workspace-write", prompt="edit file")
+        self.assertIn("-p=edit file", cmd_rw)
         self.assertEqual(cmd_rw[cmd_rw.index("--mode") + 1], "accept-edits")
+        oversized = "x" * (cli.AGY_MAX_PRINT_ARG_BYTES + 128)
+        cmd_big = cli.build_command(cfg["targets"]["agy"], self.work, "read-only", prompt=oversized)
+        self.assertFalse(any(arg.startswith("-p=") for arg in cmd_big))
+        self.assertEqual(cmd_big[cmd_big.index("--input-format") + 1], "text")
 
         code, out, _ = self.call("doctor")
         self.assertEqual(code, 0)
@@ -447,6 +455,19 @@ class BridgeTests(BridgeTestCase):
             self.assertEqual(resumed["parent"], fresh_ids[target])
             self.assertEqual(resumed["session"], f"{target}-session")
             self.assertEqual(resumed["mode"], "workspace-write")
+
+        # Verify agy headless runs invoke `-p=` for normal prompts and fall back to stdin for oversized prompts.
+        agy_events_path = Path(cli.find_job(self.root / "private jobs", fresh_ids["agy"])).parent / "events.jsonl"
+        agy_init = json.loads(agy_events_path.read_text(encoding="utf-8").splitlines()[0])
+        self.assertTrue(agy_init["init"]["print_flag"])
+
+        oversized_prompt = "large-agy-payload-" + ("z" * (cli.AGY_MAX_PRINT_ARG_BYTES + 256))
+        code, big_out, _ = self.call("run", "--to", "agy", "-C", str(self.work), "--json", oversized_prompt)
+        self.assertEqual(code, 0)
+        big_payload = json.loads(big_out)
+        self.assertIn("large-agy-payload-", big_payload["result"])
+        big_init = json.loads((Path(big_payload["directory"]) / "events.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        self.assertFalse(big_init["init"]["print_flag"])
 
         pairs = [
             ("codex", "claude"),

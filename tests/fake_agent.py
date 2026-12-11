@@ -14,8 +14,8 @@ if "--help" in args or "--version" in args:
     if "chat" in args and os.environ.get("FAKE_NO_CHAT"):
         raise SystemExit(2)
     help_line = (
-        "fake 1.0 --output-format --strict-mcp-config --setting-sources --tools "
-        "--permission-mode --input-format --mode --sandbox --conversation --add-dir"
+        "fake 1.0 -p --print --output-format --strict-mcp-config --setting-sources --tools "
+        "--permission-mode --input-format --disable-slash-commands --mode --sandbox --conversation --add-dir"
     )
     print(help_line, file=sys.stderr if kind == "agy" else sys.stdout)
     raise SystemExit(0)
@@ -51,7 +51,24 @@ if "queue" in args:
         Path(receipt).write_text("Fixture complete", encoding="utf-8")
     raise SystemExit(0)
 
-prompt = sys.stdin.buffer.read().decode("utf-8")
+prompt = None
+agy_used_print_flag = False
+if kind == "agy":
+    for idx, arg in enumerate(args):
+        if arg.startswith("-p="):
+            prompt = arg[3:]
+            agy_used_print_flag = True
+            break
+        if arg.startswith("--print="):
+            prompt = arg[8:]
+            agy_used_print_flag = True
+            break
+        if arg in ("-p", "--print") and idx + 1 < len(args):
+            prompt = args[idx + 1]
+            agy_used_print_flag = True
+            break
+if prompt is None:
+    prompt = sys.stdin.buffer.read().decode("utf-8")
 if "write a report to " in prompt and os.environ.get("FAKE_RECEIPT"):
     receipt = prompt.split("write a report to ")[1].split(". Include")[0]
     Path(receipt).write_text(f"{kind} wake fixture complete", encoding="utf-8")
@@ -106,7 +123,15 @@ if kind == "codex":
 elif kind == "agy":
     sid = session_override or "agy-session"
     answer_text = "answer\n" + prompt.split("TASK:\n")[-1]
-    emit({"event": "init", "conversation_id": sid, "init": {"conversation_id": sid, "permission_mode": args[args.index("--mode") + 1] if "--mode" in args else "plan"}})
+    emit({
+        "event": "init",
+        "conversation_id": sid,
+        "init": {
+            "conversation_id": sid,
+            "permission_mode": args[args.index("--mode") + 1] if "--mode" in args else "plan",
+            "print_flag": agy_used_print_flag,
+        },
+    })
     emit({"event": "step_update", "step_update": {"conversation_id": sid, "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": answer_text}})
     if "NO_TERMINAL" not in prompt:
         emit({
