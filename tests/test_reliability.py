@@ -155,12 +155,63 @@ class KilledJobTests(ReliabilityCase):
         self.assertEqual(code, 1)
         self.assertIn("not running", err)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs /proc")
+    def test_provider_is_found_when_its_runner_died_before_recording_it(self):
+        process, record = self.start_stuck_job()
+        process.kill()
+        process.wait()
+        file = next(self.jobs.glob("*/*/job.json"))
+        file.write_text(json.dumps({**record, "provider": None}))
+        self.assertEqual(json.loads(self.call("show", record["id"])[1])["status"], "orphaned")
+        self.assertEqual(self.call("cancel", record["id"])[0], 0)
+        self.assertFalse(procs.is_alive(record["provider"]))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs /proc")
+    def test_group_without_its_leader_is_killed_only_when_it_carries_the_job_tag(self):
+        code = ("import subprocess,sys; p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+                "print(p.pid, flush=True)")
+        for tag, expected in (("ours", True), ("other", False)):
+            leader = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, start_new_session=True,
+                                      env={**os.environ, procs.TAG_VARIABLE: tag})
+            child = int(leader.stdout.readline())
+            leader.wait()
+            leader.stdout.close()
+            identity = {"pid": leader.pid, "start": "gone", "platform": sys.platform, "tag": "ours"}
+            self.assertEqual(procs.kill_tree(identity), expected)
+            if expected:
+                wait_until(lambda: procs._start_marker(child) is None)
+            else:
+                self.assertIsNotNone(procs._start_marker(child))
+                os.kill(child, signal.SIGKILL)
+
+    def test_status_check_in_progress_does_not_let_a_second_writer_in(self):
+        process, record = self.start_stuck_job()
+        process.kill()
+        process.wait()
+        file = next(self.jobs.glob("*/*/job.json"))
+        checking = procs.FileLock(file.parent / "job.lock")
+        self.assertTrue(checking.acquire(timeout=5))
+        threading.Timer(0.5, checking.release).start()
+        code, _, err = self.call("run", "-w", "-C", str(self.work), "WRITE b.txt=1")
+        self.assertEqual(code, 1)
+        self.assertIn("cx-bridge cancel", err)
+
+    def test_job_of_another_system_is_left_alone(self):
+        self.call("run", "-C", str(self.work), "x")
+        file = next(self.jobs.glob("*/*/job.json"))
+        record = json.loads(file.read_text())
+        record.update(status="running")
+        record["runner"]["platform"] = "another"
+        file.write_text(json.dumps(record))
+        self.assertEqual(json.loads(self.call("show", record["id"])[1])["status"], "running")
+        self.assertIn("cancel it from there", self.call("cancel", record["id"])[2])
+
     @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM delivery")
     def test_sigterm_stops_the_provider_and_records_the_end(self):
         process, record = self.start_stuck_job()
         process.send_signal(signal.SIGTERM)
         self.assertEqual(process.wait(20), 130)
-        self.assertEqual(self.records()[0]["status"], "interrupted")
+        self.assertEqual((self.records()[0]["status"], self.records()[0]["session"]), ("interrupted", "timeout-session"))
         self.assertFalse(procs.is_alive(record["provider"]))
 
     def test_running_record_from_an_older_version_can_be_closed(self):
@@ -320,6 +371,100 @@ class CopyTests(ReliabilityCase):
         self.assertNotIn("link.txt", out.split("FILES ")[1])
         self.assertEqual(record["copy"]["skipped"], [{"path": "link.txt", "reason": "link"}])
 
+    def test_tracked_folder_replaced_by_a_link_is_not_followed(self):
+        (self.work / "cfg").mkdir()
+        (self.work / "cfg/config.txt").write_text("inside")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-qm", "cfg")
+        shutil.rmtree(self.work / "cfg")
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "config.txt").write_text("private")
+        try:
+            os.symlink(outside, self.work / "cfg", target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks are unavailable")
+        record, out, _ = self.job("LIST")
+        self.assertNotIn("cfg", out.split("FILES ")[1])
+
+    def test_failed_copy_of_a_nameless_root_removes_only_its_own_folder(self):
+        copies = self.root / "copies"
+        (copies / "another job").mkdir(parents=True)
+        folder = copies / "mine"
+        self.assertEqual(workcopy.copy_path(Path(self.work.anchor), folder), folder / "workspace")
+        folder.mkdir()
+        workcopy.remove({"folder": str(folder), "path": str(folder / "workspace")})
+        self.assertEqual([p.name for p in copies.iterdir()], ["another job"])
+
+    def test_unreadable_repository_is_refused(self):
+        (self.work / "local").mkdir()
+        (self.work / "local/settings.json").write_text("private")
+        (self.work / ".git/HEAD").unlink()
+        code, _, err = self.call("run", "--copy", "-C", str(self.work), "LIST")
+        self.assertEqual(code, 1)
+        self.assertIn("git cannot read", err)
+
+    def test_tracked_files_in_usually_ignored_folders_are_in_the_diff(self):
+        (self.work / "dist").mkdir()
+        (self.work / "dist/index.js").write_text("one\n")
+        (self.work / "kept.log").write_text("one\n")
+        git(self.work, "add", "-f", "dist/index.js", "kept.log")
+        record, _, _ = self.job("WRITE dist/index.js=two\nWRITE kept.log=two")
+        self.assertEqual([f["path"] for f in record["changes"]["files"]], ["dist/index.js", "kept.log"])
+
+    @unittest.skipIf(os.name == "nt", "no executable bit")
+    def test_executable_bit_is_in_the_diff(self):
+        copy = workcopy.create(self.work, self.root / "copies/x", self.root)
+        (Path(copy["path"]) / "a.txt").chmod(0o755)
+        changes = workcopy.collect(copy, copy["base_tree"], self.root)
+        self.assertIn("new mode 100755", Path(changes["diff"]).read_text())
+
+    def test_recreated_secret_does_not_spoil_the_diff(self):
+        (self.work / "server.pem").write_text("real")
+        git(self.work, "add", "-A")
+        record, _, err = self.job("WRITE server.pem=fake\nWRITE a.txt=two")
+        self.assertEqual(record["changes"]["recreated"], ["server.pem"])
+        self.assertIn("server.pem", err)
+        self.apply(record)
+        self.assertEqual(((self.work / "a.txt").read_text(), (self.work / "server.pem").read_text()), ("two\n", "real"))
+
+    def test_two_records_of_one_copy_cannot_write_at_once(self):
+        first, _, _ = self.job("WRITE a.txt=two")
+        with cli.tree_lock(self.jobs.resolve(), first["copy"]["path"]):
+            code, _, err = self.call("resume", first["id"], "WRITE a.txt=three")
+            self.assertEqual(code, 1)
+            self.assertIn("Another write job", err)
+            old = time.time() - 30 * 86400
+            for file in self.jobs.glob("*/*/job.json"):
+                os.utime(file, (old, old))
+            self.assertEqual(self.call("clean")[1], "")
+        self.assertTrue(Path(first["copy"]["path"]).exists())
+
+    def test_edits_are_collected_before_the_locks_are_released(self):
+        seen = []
+        real = workcopy.collect
+
+        def collect(copy, *args):
+            try:
+                with cli.tree_lock(self.jobs.resolve(), copy["path"]):
+                    seen.append("free")
+            except cli.BridgeError:
+                seen.append("held")
+            return real(copy, *args)
+
+        first, _, _ = self.job("WRITE a.txt=two")
+        with patch.object(workcopy, "collect", collect):
+            self.assertEqual(self.call("resume", first["id"], "WRITE b.txt=x")[0], 0)
+        self.assertEqual(seen, ["held"])
+
+    def test_handoff_after_a_resume_carries_every_unapplied_edit(self):
+        first, _, _ = self.job("WRITE a.txt=two")
+        self.call("resume", first["id"], "WRITE b.txt=three")
+        second = next(r for r in self.records() if r["parent"])
+        out = self.call("handoff", second["id"], "--to", "claude", "check it")[1]
+        self.assertIn("+two", out)
+        self.assertIn("+three", out)
+
     def test_agent_cannot_redirect_the_baseline(self):
         record, _, _ = self.job("WRITE .git/config=[core]\nWRITE a.txt=two")
         self.assertEqual([f["path"] for f in record["changes"]["files"]], ["a.txt"])
@@ -420,6 +565,38 @@ class DeliveryTests(ReliabilityCase):
             file.write_text(json.dumps(row), encoding="utf-8")
         serve_mcp(cli, self.config, instream=io.BytesIO(frame), outstream=io.BytesIO())
         self.assertEqual(self.statuses(), ["delivered"])
+
+    def test_broken_pipe_returns_only_the_messages_not_yet_shown(self):
+        for body in ("one", "two"):
+            self.call("say", "--to", "codex", "--inbox-only", "*", body)
+
+        class Breaks(io.StringIO):
+            def write(self, text):
+                if '"two"' in text:
+                    raise BrokenPipeError()
+                return super().write(text)
+
+        with patch("sys.stdout", Breaks()), patch("sys.stderr", io.StringIO()):
+            cli.main(["--config", str(self.config), "inbox", "--to", "codex", "--claim"])
+        self.assertEqual(self.statuses(), ["delivered", "pending"])
+        inbox.list_messages(self.jobs, target="codex", claim=True)
+        self.assertEqual(json.loads(self.call("inbox", "--to", "codex", "--json")[1])[0]["status"], "pending")
+
+    def test_mcp_answers_once_and_finishes_short_writes(self):
+        self.call("say", "--to", "claude", "--inbox-only", "*", "hello")
+        frame = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                            "params": {"name": "bridge_inbox", "arguments": {"target": "claude"}}}).encode() + b"\n"
+
+        class Slow(io.BytesIO):
+            def write(self, data):
+                return super().write(bytes(data[:10]))
+
+        out = Slow()
+        with patch("cx_bridge.mcp.confirm_delivery", side_effect=inbox.BridgeError("busy")):
+            serve_mcp(cli, self.config, instream=io.BytesIO(frame), outstream=out)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("hello", lines[0].decode())
 
     def test_hook_output_stays_short_and_leaves_the_rest_for_next_time(self):
         for number in range(3):

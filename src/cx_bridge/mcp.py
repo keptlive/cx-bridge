@@ -228,9 +228,13 @@ def _read_frame(instream):
 def _write_frame(outstream, payload, mode):
     encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     if mode == "content-length":
-        outstream.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
+        frame = f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded
     else:
-        outstream.write(encoded + b"\n")
+        frame = encoded + b"\n"
+    while frame:
+        # An unbuffered stream may take only part of the frame.
+        written = outstream.write(frame)
+        frame = frame[written:] if written is not None else b""
     outstream.flush()
 
 
@@ -427,7 +431,7 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments, 
             claims.append((root, msgs))
         return False, {
             "count": len(msgs),
-            "messages": [as_shown(m) for m in msgs],
+            "messages": [as_shown(m, claimed=action == "claim") for m in msgs],
         }
 
     if name == "bridge_board":
@@ -525,8 +529,6 @@ def serve_mcp(cli_mod, config_file, *, allow_write=False, identity=None, allow_s
                     },
                     mode,
                 )
-                for root, messages in claims:
-                    confirm_delivery(root, messages)
             except (BridgeError, OSError, ValueError, TypeError, argparse.ArgumentTypeError) as exc:
                 _write_frame(
                     out,
@@ -540,6 +542,11 @@ def serve_mcp(cli_mod, config_file, *, allow_write=False, identity=None, allow_s
                     },
                     mode,
                 )
+            for root, messages in claims:
+                try:
+                    confirm_delivery(root, messages)
+                except (BridgeError, OSError):
+                    pass  # the reply is out; the messages return to the inbox and may be shown again
         else:
             _write_frame(
                 out,

@@ -18,7 +18,8 @@ MAX_MESSAGE_BYTES = 64 * 1024
 MAX_HOOK_INPUT_BYTES = 1024 * 1024
 # A claimed message returns to the inbox if its claimer dies before showing it.
 CLAIM_SECONDS = 60
-# Claude Code moves longer hook output out of the conversation and into a file.
+# Claude Code moves longer hook output out of the conversation and into a file. One message
+# above the limit is still passed on whole, by itself, rather than cut.
 MAX_HOOK_CONTEXT_CHARS = 9000
 
 ALLOWED_KINDS = ("codex", "claude", "agy", "acp", "generic")
@@ -432,10 +433,10 @@ def _settle_claims(root, messages, apply):
                 msg.update(current)
 
 
-def as_shown(msg):
-    """A message as its reader sees it: whoever reads this text has received it."""
+def as_shown(msg, claimed=False):
+    """A message as its reader sees it: whoever reads the reply to a claim has received it."""
     shown = {key: value for key, value in msg.items() if key != "claim"}
-    if "claim" in msg:
+    if claimed:
         shown["status"] = "delivered"
     return {**shown, "framed": format_provenance(msg)}
 
@@ -567,6 +568,6 @@ def handle_hook(root, *, provider, target, target_kind=None, raw_stdin=b"", allo
         return {"hookSpecificOutput": {"additionalContext": context_text}}
     return {
         "count": len(claimed),
-        "messages": [as_shown(m) for m in claimed],
+        "messages": [as_shown(m, claimed=True) for m in claimed],
         "context": context_text,
     }

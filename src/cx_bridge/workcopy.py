@@ -15,7 +15,7 @@ from .inbox import BridgeError
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 BASE_TAG = "cx-base"
-REVIEW_DIFF = ".git/cx-review.diff"  # inside .git, so it is never part of the workspace or of a returned diff
+REVIEW_DIFF = "CX-REVIEW.diff"  # in the open: some agents may not read .git
 
 # Left out of non-git workspaces, and never reported as an agent's change.
 NOISE = (
@@ -67,7 +67,13 @@ def _git(args, *, cwd=None, git_dir=None, work_tree=None, index=None, check=True
 
 def _is_git(source):
     result = _git(["rev-parse", "--is-inside-work-tree"], cwd=source, check=False, isolated=False)
-    return result.returncode == 0 and result.stdout.strip() == b"true"
+    if result.returncode == 0:
+        return result.stdout.strip() == b"true"
+    real = Path(source).resolve()
+    if any((folder / ".git").exists() for folder in (real, *real.parents)):
+        # Without git the ignore rules are unknown, and ignored files are often private.
+        raise BridgeError("git cannot read this workspace's repository (check `git status` there), so no copy was made")
+    return False
 
 
 def _candidates(source, is_git):
@@ -90,6 +96,10 @@ def _copy_files(source, destination, is_git):
         origin, copy = source / relative, destination / relative
         if withheld_name(relative):
             skipped.append({"path": relative, "reason": "secret"})
+            continue
+        if origin.parent.resolve() != real_source / Path(relative).parent:
+            # A tracked folder that is now a link: its files may lie outside the workspace.
+            skipped.append({"path": relative, "reason": "link"})
             continue
         if origin.is_symlink():
             try:
@@ -179,20 +189,44 @@ def _seed_repository(source, copy, base, skipped):
     crlf = _git(["config", "core.autocrlf"], cwd=source, check=False, isolated=False).stdout.decode().strip()
     for key, value in (("core.fileMode", "false"), ("core.autocrlf", crlf or "false")):
         _git(["config", key, value], git_dir=git_dir)
+    (git_dir / "info").mkdir(exist_ok=True)
     _git(["reset", "-q", "--mixed"], git_dir=git_dir, work_tree=copy, cwd=copy, check=False)
 
 
-def snapshot(copy):
-    """Record the copy's current files as a tree in the private baseline repository."""
+def _keeps_modes(folder):
+    """Whether this file system stores the executable bit (Windows drives do not)."""
+    probe = folder / ".cx-mode-probe"
+    try:
+        probe.write_bytes(b"")
+        before = probe.stat().st_mode & 0o100
+        probe.chmod(0o700 if not before else 0o600)
+        return os.name != "nt" and (probe.stat().st_mode & 0o100) != before
+    except OSError:
+        return False
+    finally:
+        probe.unlink(missing_ok=True)
+
+
+def snapshot(copy, first=False):
+    """Record the copy's current files as a tree in the private baseline repository.
+
+    The first snapshot takes everything, so later edits to tracked files show even in
+    folders or under names that are otherwise ignored.
+    """
     git_dir, work = Path(copy["git"]), Path(copy["path"])
-    _git(["add", "-A"], git_dir=git_dir, work_tree=work, cwd=work)
+    _git(["add", "-A", *(["-f"] if first else []), "--", ".", ":(exclude).git"], git_dir=git_dir, work_tree=work, cwd=work)
     return _git(["write-tree"], git_dir=git_dir, work_tree=work, cwd=work).stdout.decode().strip()
+
+
+def copy_path(source, folder):
+    """The workspace inside a job's own folder. A drive root has no name of its own."""
+    return Path(folder) / (Path(source).name or "workspace")
 
 
 def create(source, folder, job_directory, base=None, review=False):
     """Copy `source` into `folder` for one job. Returns the record kept in job.json."""
     source, folder = Path(source), Path(folder)
-    path = folder / (source.name or "workspace")
+    path = copy_path(source, folder)
     folder.mkdir(parents=True, exist_ok=False, mode=0o700)
     path.mkdir()
     is_git = _is_git(source)
@@ -203,12 +237,13 @@ def create(source, folder, job_directory, base=None, review=False):
         raise BridgeError("--base needs a git workspace")
     git_dir = Path(job_directory) / "baseline.git"
     _git(["init", "-q", "--bare", "-b", "main", str(git_dir)])
-    for key, value in (("core.bare", "false"), ("core.fileMode", "false"), ("core.autocrlf", "false"), ("core.safecrlf", "false")):
+    for key, value in (("core.bare", "false"), ("core.fileMode", "true" if _keeps_modes(path) else "false"),
+                       ("core.autocrlf", "false"), ("core.safecrlf", "false")):
         _git(["config", key, value], git_dir=git_dir)
     (git_dir / "info").mkdir(exist_ok=True)
     (git_dir / "info" / "exclude").write_text("".join(f"{name}/\n" for name in NOISE) + "*.pyc\n", encoding="utf-8")
-    copy = {"path": str(path), "git": str(git_dir), "skipped": skipped}
-    copy["base_tree"] = snapshot(copy)
+    copy = {"folder": str(folder), "path": str(path), "git": str(git_dir), "skipped": skipped}
+    copy["base_tree"] = snapshot(copy, first=True)
     if review and (path / ".git").is_dir():
         _write_review_diff(copy, base)
     return copy
@@ -229,11 +264,13 @@ def _write_review_diff(copy, base):
         _git(["fetch", "-q", str(path / ".git"), "refs/heads/main"], git_dir=store)
     diff = _git(["diff", "--no-renames", "--no-ext-diff", "--no-textconv", before, after], git_dir=store).stdout
     (path / REVIEW_DIFF).write_bytes(diff)
+    with (path / ".git" / "info" / "exclude").open("a", encoding="utf-8") as stream:
+        stream.write(f"/{REVIEW_DIFF}\n")
 
 
-def _write_diff(copy, before, after, file):
+def _write_diff(copy, before, after, file, without=()):
     diff = _git(["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv",
-                 before, after], git_dir=copy["git"]).stdout
+                 before, after, "--", ".", *(f":(exclude,literal){path}" for path in without)], git_dir=copy["git"]).stdout
     file.write_bytes(diff)
 
 
@@ -243,16 +280,20 @@ def collect(copy, turn_tree, directory):
     after = snapshot(copy)
     listed = _git(["diff-tree", "-r", "-z", "--name-status", "--no-renames", turn_tree, after], git_dir=copy["git"]).stdout
     parts = [os.fsdecode(p) for p in listed.split(b"\0") if p]
+    # A file that was held back still exists in the workspace, so a patch that adds it could not apply.
+    held_back = {row["path"] for row in copy.get("skipped", [])}
+    rows = [{"status": status, "path": path} for status, path in zip(parts[::2], parts[1::2])]
     changes = {
-        "files": [{"status": status, "path": path} for status, path in zip(parts[::2], parts[1::2])],
+        "files": [row for row in rows if row["path"] not in held_back],
+        "recreated": [row["path"] for row in rows if row["path"] in held_back],
         "diff": None,
         "total_diff": None,
     }
     if changes["files"]:
-        _write_diff(copy, turn_tree, after, directory / "changes.diff")
+        _write_diff(copy, turn_tree, after, directory / "changes.diff", held_back)
         changes["diff"] = str(directory / "changes.diff")
     if turn_tree != copy["base_tree"] and after != copy["base_tree"]:
-        _write_diff(copy, copy["base_tree"], after, directory / "changes-total.diff")
+        _write_diff(copy, copy["base_tree"], after, directory / "changes-total.diff", held_back)
         changes["total_diff"] = str(directory / "changes-total.diff")
     ignored = _git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
                    git_dir=copy["git"], work_tree=copy["path"], cwd=copy["path"], check=False).stdout
@@ -272,7 +313,7 @@ def apply_command(source, diff):
 
 def remove(copy):
     """Delete a job's copy. Its folder was created for that job alone."""
-    folder = Path(copy["path"]).parent
+    folder = Path(copy["folder"])
     if folder.is_symlink() or not folder.is_dir():
         return False
     shutil.rmtree(folder, ignore_errors=True)

@@ -196,6 +196,9 @@ does this by itself when it cannot open the workspace. Jobs never share a copy.
   copy and also writes `changes-total.diff` for all turns.
 * Read-only copies are deleted when the job ends. `clean` deletes the others.
 
+* `review --copy` also puts the complete diff in `CX-REVIEW.diff` in the copy, for
+  agents that have no git or may not run commands.
+
 Without `--copy`, a second write job in the same folder, or in one above or below
 it, is refused until the first ends.
 

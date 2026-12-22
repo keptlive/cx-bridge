@@ -1,7 +1,7 @@
 """Small stdlib-only bridge. Provider CLIs own authentication and inference."""
 import argparse
 from collections import deque
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -42,7 +42,7 @@ from .inbox import (
     validate_thread,
 )
 from .mcp import serve_mcp
-from .procs import FileLock, identify, is_alive, kill_tree
+from .procs import TAG_VARIABLE, FileLock, find_tagged, identify, is_alive, kill_tree
 from . import workcopy
 
 VALID_KINDS = ("codex", "claude", "agy", "acp", "generic")
@@ -744,8 +744,8 @@ def refresh_record(file):
     If its provider outlived it, the job reads as "orphaned" until it ends or is cancelled.
     """
     job = read_record(file)
-    if job["status"] != "running" or not job.get("runner"):
-        return job
+    if job["status"] != "running" or not job.get("runner") or job["runner"].get("platform") != sys.platform:
+        return job  # a job of the other system on a shared folder can only be checked from there
     lock = FileLock(file.parent / "job.lock")
     if not lock.acquire():
         return job
@@ -753,8 +753,9 @@ def refresh_record(file):
         job = read_record(file)
         if job["status"] != "running":
             return job
-        if is_alive(job.get("provider")):
-            return {**job, "status": "orphaned"}
+        provider = job.get("provider") or find_tagged(job["id"])
+        if is_alive(provider):
+            return {**job, "status": "orphaned", "provider": provider}
         _finish_abandoned(file, job)
         return job
     finally:
@@ -767,17 +768,23 @@ def _finish_abandoned(file, job):
     cancelled = (directory / CANCEL_FILE).exists()
     job.update(status="cancelled" if cancelled else "interrupted", exit_code=130,
                error="cancelled" if cancelled else "runner_exited", finished_at=datetime.now(timezone.utc).isoformat())
-    try:
-        session, result, _ = parse_events(directory / "events.jsonl", job["kind"], partial=True, output_format=job.get("event_format"))
-        job["session"] = session or job.get("session")
-        (directory / "result.md").write_text(result, encoding="utf-8")
-    except (BridgeError, OSError, UnicodeError):
-        pass
+    _recover_output(job, directory)
     try:
         _collect_changes(job, directory)
     except (BridgeError, OSError) as exc:
         job["changes_error"] = str(exc)
     write_json(file, job)
+
+
+def _recover_output(job, directory):
+    """Keep the session and the partial answer of a job that did not end normally."""
+    try:
+        session, result, _ = parse_events(directory / "events.jsonl", job["kind"], partial=True, output_format=job.get("event_format"))
+        job["session"] = session or job.get("session")
+        (directory / "result.md").write_text(result, encoding="utf-8")
+        return result
+    except (BridgeError, OSError, UnicodeError):
+        return ""
 
 
 def _collect_changes(record, directory):
@@ -813,13 +820,19 @@ def cancel_job(root, query, timeout=15.0):
 
 def _refuse_if_orphaned(lock, what):
     """A free lock whose last job lost its runner may still have a live provider at work."""
-    try:
-        file = Path(json.loads(lock.path.read_text(encoding="utf-8"))["job"])
-        orphan = refresh_record(file) if file.is_file() else None
-    except (OSError, ValueError, KeyError, TypeError, BridgeError):
-        return
-    if orphan and orphan["status"] == "orphaned":
-        raise BridgeError(f"{what} is still in use by a provider whose bridge process died. Run: cx-bridge cancel {orphan['id']}")
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            file = Path(json.loads(lock.path.read_text(encoding="utf-8"))["job"])
+            last = refresh_record(file) if file.is_file() else None
+        except (OSError, ValueError, KeyError, TypeError, BridgeError):
+            return
+        # "running" with a free lock means another process is checking the same job at this moment.
+        if last is None or last["status"] != "running" or time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    if last and last["status"] in ACTIVE:
+        raise BridgeError(f"{what} is still in use by a provider whose bridge process died. Run: cx-bridge cancel {last['id']}")
 
 
 @contextmanager
@@ -913,7 +926,8 @@ def execute_job(args, cfg, explicit_session=None, *, allow_write=True, diagnosti
         if not source_text.strip():
             raise BridgeError("Source job has no result to hand off")
         # Edits made in a private copy are not in the workspace yet, so the next agent needs the diff.
-        diff_file = (source.get("changes") or {}).get("diff")
+        changes = source.get("changes") or {}
+        diff_file = changes.get("total_diff") or changes.get("diff")
         if diff_file and Path(diff_file).is_file() and Path(diff_file).stat().st_size <= 1024 * 1024:
             source_diff = Path(diff_file).read_text(encoding="utf-8", errors="replace")
         if not args.workspace and not args.cwd:
@@ -1016,112 +1030,121 @@ def execute_job(args, cfg, explicit_session=None, *, allow_write=True, diagnosti
     # argv is intentionally not persisted: custom launchers may contain private values.
     diagnostic(f"job: {directory}")
     result = ""
+    job_env = {TAG_VARIABLE: job_id}
 
     def started(process):
         """Record the provider before anything else, so `cancel` can always find it."""
-        record["provider"] = identify(process.pid)
+        record["provider"] = identify(process.pid, job_id)
         write_json(job_file, record)
         if (directory / CANCEL_FILE).exists():
             kill_tree(record["provider"])
 
+    guards = ExitStack()  # released after the edits are collected and the record is final
     try:
-        session_guard = session_lock(root, f"{name}:{resume_session}", job_file) if resume_session else nullcontext()
-        tree_guard = tree_lock(root, cwd, job_file) if mode == "workspace-write" and not copying else nullcontext()
-        with session_guard, tree_guard:
-            if copying:
-                copy = parent.get("copy") if parent else None
-                if copy and not Path(copy["path"]).is_dir():
+        if resume_session:
+            guards.enter_context(session_lock(root, f"{name}:{resume_session}", job_file))
+        if mode == "workspace-write" and not copying:
+            guards.enter_context(tree_lock(root, cwd, job_file))
+        if copying:
+            # Read-only copies belong to one job and end with it; write jobs continue in the same copy.
+            copy = parent.get("copy") if parent and mode == "workspace-write" else None
+            if copy:
+                # Also held by `clean`, and by any other job that continues this copy.
+                guards.enter_context(tree_lock(root, copy["path"], job_file))
+                if not Path(copy["path"]).is_dir():
                     copy = None  # cleaned up since; start again from the workspace as it is now
-                if copy is None:
-                    folder = Path(target["copy_dir"]) / job_id if target.get("copy_dir") else directory / "copy"
-                    record["copy"] = {"path": str(folder / cwd.name)}
-                    copy = workcopy.create(cwd, folder, directory, getattr(args, "base", None), review=args.command == "review")
-                record["copy"], run_cwd = copy, Path(copy["path"])
-                if mode == "workspace-write":
-                    record["turn_tree"] = workcopy.snapshot(copy)
-                full_prompt = PREAMBLE + copy_note(copy) + prompt
-                command, exec_command, popen_cwd = prepare()
-                write_json(job_file, record)
-            (directory / "prompt.txt").write_text(full_prompt, encoding="utf-8")
-            if (directory / CANCEL_FILE).exists():
-                raise BridgeError("Cancelled before the provider started")
-            if target["kind"] == "acp":
-                code, state = invoke_acp(
-                    exec_command,
-                    popen_cwd,
-                    native_path(run_cwd, target),
-                    full_prompt,
-                    mode,
-                    model,
-                    resume_session,
-                    directory,
-                    timeout,
-                    terminate,
-                    env=provider_env(target),
-                    on_start=started,
+            if copy is None:
+                folder = Path(target["copy_dir"]) / job_id if target.get("copy_dir") else directory / "copy"
+                record["copy"] = {"folder": str(folder), "path": str(workcopy.copy_path(cwd, folder))}
+                copy = workcopy.create(cwd, folder, directory, getattr(args, "base", None), review=args.command == "review")
+            record["copy"], run_cwd = copy, Path(copy["path"])
+            if mode == "workspace-write":
+                record["turn_tree"] = workcopy.snapshot(copy)
+            full_prompt = PREAMBLE + copy_note(copy) + prompt
+            command, exec_command, popen_cwd = prepare()
+            write_json(job_file, record)
+        (directory / "prompt.txt").write_text(full_prompt, encoding="utf-8")
+        if (directory / CANCEL_FILE).exists():
+            raise BridgeError("Cancelled before the provider started")
+        if target["kind"] == "acp":
+            code, state = invoke_acp(
+                exec_command,
+                popen_cwd,
+                native_path(run_cwd, target),
+                full_prompt,
+                mode,
+                model,
+                resume_session,
+                directory,
+                timeout,
+                terminate,
+                env=provider_env(target, extra_env=job_env),
+                on_start=started,
+            )
+        else:
+            if target["kind"] == "agy" and any(arg.startswith("-p=") for arg in command):
+                stdin_payload = None
+            elif target["kind"] == "generic" and target.get("input_format", "bridge-json") == "bridge-json":
+                stdin_payload = (
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "prompt": full_prompt,
+                            "cwd": native_path(run_cwd, target),
+                            "mode": mode,
+                            "model": model,
+                            "effort": effort,
+                            "session": resume_session,
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n"
                 )
             else:
-                if target["kind"] == "agy" and any(arg.startswith("-p=") for arg in command):
-                    stdin_payload = None
-                elif target["kind"] == "generic" and target.get("input_format", "bridge-json") == "bridge-json":
-                    stdin_payload = (
-                        json.dumps(
-                            {
-                                "version": 1,
-                                "prompt": full_prompt,
-                                "cwd": native_path(run_cwd, target),
-                                "mode": mode,
-                                "model": model,
-                                "effort": effort,
-                                "session": resume_session,
-                            },
-                            ensure_ascii=False,
-                        )
-                        + "\n"
-                    )
-                else:
-                    stdin_payload = full_prompt
-                headless_env = {"CX_BRIDGE_HEADLESS": "1"} if target["kind"] == "agy" else None
-                code, state = invoke(
-                    exec_command,
-                    popen_cwd,
-                    stdin_payload,
-                    directory,
-                    timeout,
-                    env=provider_env(target, extra_env=headless_env),
-                    on_start=started,
-                )
-            out_fmt = target.get("output_format")
-            try:
-                session, result, complete = parse_events(
-                    directory / "events.jsonl",
-                    target["kind"],
-                    partial=state == "timed_out" or code != 0,
-                    output_format=out_fmt,
-                )
-            except (BridgeError, UnicodeError) as exc:
-                record["error"] = "invalid_provider_output"
-                diagnostic(str(exc))
-                session, result, _ = parse_events(directory / "events.jsonl", target["kind"], partial=True, output_format=out_fmt)
-                complete = False
-            record["session"] = session or record["session"]
-            record["status"] = "timed_out" if state == "timed_out" else "succeeded" if code == 0 and complete else "failed"
-            record["exit_code"] = code if code else (0 if complete else 1)
-            if record["status"] != "succeeded" and "error" not in record:
-                record["error"] = (
-                    "deadline_exceeded"
-                    if state == "timed_out"
-                    else "provider_exit"
-                    if code
-                    else "provider_incomplete_or_failed"
-                )
-            (directory / "result.md").write_text(result, encoding="utf-8")
+                stdin_payload = full_prompt
+            headless_env = {**job_env, **({"CX_BRIDGE_HEADLESS": "1"} if target["kind"] == "agy" else {})}
+            code, state = invoke(
+                exec_command,
+                popen_cwd,
+                stdin_payload,
+                directory,
+                timeout,
+                env=provider_env(target, extra_env=headless_env),
+                on_start=started,
+            )
+        out_fmt = target.get("output_format")
+        try:
+            session, result, complete = parse_events(
+                directory / "events.jsonl",
+                target["kind"],
+                partial=state == "timed_out" or code != 0,
+                output_format=out_fmt,
+            )
+        except (BridgeError, UnicodeError) as exc:
+            record["error"] = "invalid_provider_output"
+            diagnostic(str(exc))
+            session, result, _ = parse_events(directory / "events.jsonl", target["kind"], partial=True, output_format=out_fmt)
+            complete = False
+        record["session"] = session or record["session"]
+        record["status"] = "timed_out" if state == "timed_out" else "succeeded" if code == 0 and complete else "failed"
+        record["exit_code"] = code if code else (0 if complete else 1)
+        if record["status"] != "succeeded" and "error" not in record:
+            record["error"] = (
+                "deadline_exceeded"
+                if state == "timed_out"
+                else "provider_exit"
+                if code
+                else "provider_incomplete_or_failed"
+            )
+        (directory / "result.md").write_text(result, encoding="utf-8")
     except BaseException as exc:
         record.update(
             status="interrupted" if isinstance(exc, KeyboardInterrupt) else "failed",
             exit_code=130 if isinstance(exc, KeyboardInterrupt) else 1,
             error=type(exc).__name__,
         )
+        if record["provider"]:
+            result = _recover_output(record, directory)
         if isinstance(exc, BridgeError):
             record["message"] = str(exc)
             diagnostic(str(exc))
@@ -1139,8 +1162,11 @@ def execute_job(args, cfg, explicit_session=None, *, allow_write=True, diagnosti
         if record["copy"] and mode == "read-only":
             workcopy.remove(record["copy"])
         record["finished_at"] = datetime.now(timezone.utc).isoformat()
-        write_json(job_file, record)
-        runner_lock.release()
+        try:
+            write_json(job_file, record)
+        finally:
+            guards.close()
+            runner_lock.release()
     report_changes(record, diagnostic)
     if record["status"] != "succeeded":
         diagnostic(f"{record['status']}: inspect {directory / 'job.json'} and private runner.log/events.jsonl")
@@ -1165,7 +1191,7 @@ def report_changes(record, diagnostic):
         diagnostic(f"changes: could not be collected ({record['changes_error']}); the copy is {record['copy']['path']}")
     if not changes:
         return
-    if not changes["files"]:
+    if not changes["files"] and not changes["recreated"]:
         diagnostic("changes: none this turn")
     for row in changes["files"]:
         diagnostic(f"changes: {row['status']} {row['path']}")
@@ -1173,6 +1199,9 @@ def report_changes(record, diagnostic):
         diagnostic("after review, apply with: " + shlex.join(workcopy.apply_command(record["cwd"], changes["diff"])))
     if changes["total_diff"]:
         diagnostic(f"all turns together: {changes['total_diff']}")
+    if changes["recreated"]:
+        diagnostic("left out of the diff, because the workspace has its own version that the copy never held: "
+                   + ", ".join(changes["recreated"]))
     if changes["ignored"]:
         diagnostic("ignored files, not in the diff: " + ", ".join(changes["ignored"][:10]))
 
@@ -1196,7 +1225,14 @@ def clean_copies(cfg, days, dry_run=False):
         # A resumed job shares its parent's copy; any recent turn keeps it.
         if not copy or copy["path"] in recent or not Path(copy["path"]).is_dir():
             continue
-        if dry_run or workcopy.remove(copy):
+        if not dry_run:
+            try:
+                with tree_lock(root, copy["path"]):
+                    if not workcopy.remove(copy):
+                        continue
+            except BridgeError:
+                continue  # a job continued this copy in the meantime
+        if copy["path"] not in {row["path"] for row in rows}:
             rows.append({"job": job["id"], "path": copy["path"]})
     return rows
 
@@ -1710,16 +1746,20 @@ def list_threads(args, cfg):
     return 0
 
 
-def show_claimed(root, claims, lines):
-    """Print, and only then record the claimed messages as delivered."""
+def show_claimed(root, batches):
+    """Print each text, and only then record the messages it holds as delivered."""
+    waiting = list(batches)
     try:
-        for line in lines:
-            print(line)
-        sys.stdout.flush()
+        while waiting:
+            text, claims = waiting[0]
+            print(text)
+            sys.stdout.flush()
+            confirm_delivery(root, claims)
+            waiting.pop(0)
     except BaseException:
-        release_claims(root, claims)
+        for _, claims in waiting:
+            release_claims(root, claims)
         raise
-    confirm_delivery(root, claims)
 
 
 def run_inbox_cli(args, cfg):
@@ -1748,9 +1788,11 @@ def run_inbox_cli(args, cfg):
         claimed_by=args.session or "cli-inbox",
         limit=args.limit,
     )
-    framed = [as_shown(m) for m in msgs]
-    if args.claim:
-        show_claimed(root, msgs, [json.dumps(framed, ensure_ascii=False)] if args.json else [m["framed"] for m in framed])
+    framed = [as_shown(m, claimed=args.claim) for m in msgs]
+    if args.claim and args.json:
+        show_claimed(root, [(json.dumps(framed, ensure_ascii=False), msgs)])
+    elif args.claim:
+        show_claimed(root, [(shown["framed"], [msg]) for shown, msg in zip(framed, msgs)])
     elif args.json:
         print(json.dumps(framed, ensure_ascii=False))
     else:
@@ -2115,7 +2157,7 @@ def main(argv=None):
                 claims=claims,
             )
             if output is not None:
-                show_claimed(jobs_root(cfg), claims, [json.dumps(output, ensure_ascii=False)])
+                show_claimed(jobs_root(cfg), [(json.dumps(output, ensure_ascii=False), claims)])
             return 0
         if args.command in ("run", "review", "resume", "handoff", "say", "dispatch"):
             _interrupt_on_termination()

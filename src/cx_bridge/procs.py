@@ -13,6 +13,8 @@ else:
 
 # Lock one byte far past the file's content, so Windows can still read the content.
 _LOCK_OFFSET = 1 << 30
+# Set in every provider's environment to the job's ID.
+TAG_VARIABLE = "CX_BRIDGE_JOB"
 
 
 class FileLock:
@@ -105,51 +107,44 @@ def _start_marker(pid):
     return None if not started or state.startswith("Z") else started.strip()
 
 
-def _same_boot(identity):
-    if not sys.platform.startswith("linux"):
-        return True
-    try:
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    except OSError:
-        return False
-    return str(identity.get("start") or boot).split(":")[0] == boot
+def identify(pid, tag=None):
+    return {"pid": pid, "start": _start_marker(pid), "platform": sys.platform, "tag": tag}
 
 
-def identify(pid):
-    return {"pid": pid, "start": _start_marker(pid), "platform": sys.platform}
+def _tagged_groups(tag):
+    """Process groups with a live member started for this job, found by TAG_VARIABLE (Linux only)."""
+    if not tag or not sys.platform.startswith("linux"):
+        return set()
+    groups, wanted = set(), f"{TAG_VARIABLE}={tag}".encode()
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            if wanted not in Path(entry.path, "environ").read_bytes().split(b"\0"):
+                continue
+            fields = Path(entry.path, "stat").read_text().rsplit(")", 1)[1].split()
+        except OSError:
+            continue
+        if fields[0] not in ("Z", "X"):
+            groups.add(int(fields[2]))
+    return groups
+
+
+def find_tagged(tag):
+    """A provider whose runner died before it could record the PID."""
+    groups = _tagged_groups(tag)
+    return {"pid": min(groups), "start": None, "platform": sys.platform, "tag": tag} if groups else None
 
 
 def is_alive(identity):
-    """True while the recorded process, or its process group, still exists."""
+    """True while the recorded process, or children it left in its group, still exist."""
     if not isinstance(identity, dict) or type(identity.get("pid")) is not int or identity.get("platform") != sys.platform:
         return False
     current = _start_marker(identity["pid"])
-    if current is not None:
-        return current == identity.get("start")
-    if os.name == "nt" or not _same_boot(identity):
-        return False
-    # The leader is gone; children it left behind keep the group (and so the number) in use.
-    return _group_has_live_member(identity["pid"])
-
-
-def _group_has_live_member(pgid):
-    try:
-        os.killpg(pgid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
+    if current is not None and current == identity.get("start"):
         return True
-    if not sys.platform.startswith("linux"):
-        return True
-    for entry in os.scandir("/proc"):
-        if entry.name.isdigit():
-            try:
-                fields = Path(entry.path, "stat").read_text().rsplit(")", 1)[1].split()
-            except OSError:
-                continue
-            if fields[2] == str(pgid) and fields[0] not in ("Z", "X"):
-                return True
-    return False
+    # The leader is gone and its number may have been reused. Only the tag proves a group is ours.
+    return identity["pid"] in _tagged_groups(identity.get("tag"))
 
 
 def kill_tree(identity):
