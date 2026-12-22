@@ -506,6 +506,27 @@ class BridgeTests(BridgeTestCase):
                 self.assertEqual(job["mode"], "read-only")
                 self.assertIn(f"seed-{src}", out)
 
+    def use_agy(self):
+        self.cfg["targets"]["agy"] = {"kind": "agy", "command": [sys.executable, str(FAKE), "agy"]}
+        self.save()
+
+    def test_antigravity_read_only_job_cannot_create_a_file(self):
+        self.use_agy()
+        made = self.work / "made.txt"
+        self.assertEqual(self.call("run", "--to", "agy", "-C", str(self.work), "WRITE made.txt=1")[0], 0)
+        self.assertFalse(made.exists())
+        self.assertEqual(self.call("run", "--to", "agy", "-w", "-C", str(self.work), "WRITE made.txt=1")[0], 0)
+        self.assertTrue(made.exists())
+
+    def test_empty_read_only_answer_marked_success_is_a_failure(self):
+        self.use_agy()
+        for prompt, error in (("EMPTY_ANSWER", "empty_answer"), ("EMPTY_ANSWER DENY", "provider_incomplete_or_failed")):
+            code, out, _ = self.call("run", "--to", "agy", "-C", str(self.work), "--json", prompt)
+            job = json.loads(out)["job"]
+            self.assertEqual((code, job["status"], job["error"]), (1, "failed", error))
+        # A job that edits may have nothing to say.
+        self.assertEqual(self.call("run", "--to", "agy", "-w", "-C", str(self.work), "EMPTY_ANSWER")[0], 0)
+
     def test_antigravity_failure_denied_actions_malformed_and_timeout_salvage(self):
         self.cfg["targets"]["agy"] = {"kind": "agy", "command": [sys.executable, str(FAKE), "agy"]}
         self.save()

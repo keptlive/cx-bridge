@@ -1129,6 +1129,10 @@ def execute_job(args, cfg, explicit_session=None, *, allow_write=True, diagnosti
             diagnostic(str(exc))
             session, result, _ = parse_events(directory / "events.jsonl", target["kind"], partial=True, output_format=out_fmt)
             complete = False
+        if complete and code == 0 and mode == "read-only" and not result.strip():
+            record["error"] = "empty_answer"  # its answer is all a read-only job produces
+            diagnostic("The provider reported success but gave no answer")
+            complete = False
         record["session"] = session or record["session"]
         record["status"] = "timed_out" if state == "timed_out" else "succeeded" if code == 0 and complete else "failed"
         record["exit_code"] = code if code else (0 if complete else 1)

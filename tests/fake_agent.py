@@ -93,6 +93,8 @@ if "TIMEOUT" in prompt:
 for line in prompt.splitlines():
     # Edits and pauses, so tests can overlap two jobs in one workspace.
     if line.startswith("WRITE "):
+        if "--settings" in args and "write_file(*)" in args[args.index("--settings") + 1]:
+            continue  # like agy, which obeys deny rules but not --mode plan
         name, content = line[6:].split("=", 1)
         Path(name).parent.mkdir(parents=True, exist_ok=True)
         Path(name).write_text(content + "\n", encoding="utf-8")
@@ -142,7 +144,7 @@ if kind == "codex":
         emit({"type": "turn.failed" if "FAIL" in prompt else "turn.completed"})
 elif kind == "agy":
     sid = session_override or "agy-session"
-    answer_text = "answer\n" + prompt.split("TASK:\n")[-1]
+    answer_text = "" if "EMPTY_ANSWER" in prompt else "answer\n" + prompt.split("TASK:\n")[-1]
     emit({
         "event": "init",
         "conversation_id": sid,
