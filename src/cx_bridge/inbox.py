@@ -36,6 +36,18 @@ def inbox_dir(root):
     return path
 
 
+def retry_sharing(action, timeout=2.0):
+    """Windows refuses to replace or open a file while another process is doing so; that passes quickly."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
+
+
 def atomic_write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temp = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
@@ -43,7 +55,7 @@ def atomic_write_json(path, value):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
-        temp.replace(path)
+        retry_sharing(lambda: temp.replace(path))
     except BaseException:
         temp.unlink(missing_ok=True)
         raise
@@ -319,7 +331,7 @@ def _matches_message(msg, *, target, kind, thread, session_id, cwd, enforce_msg_
 
 
 def _read_message_file(file):
-    data = json.loads(file.read_text(encoding="utf-8"))
+    data = json.loads(retry_sharing(lambda: file.read_text(encoding="utf-8")))
     required = ("id", "target", "kind", "thread", "body", "sha256", "status", "created_at")
     if not isinstance(data, dict) or not all(isinstance(data.get(k), str) and data[k] for k in required):
         raise ValueError("Invalid inbox record")

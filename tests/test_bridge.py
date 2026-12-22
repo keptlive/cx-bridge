@@ -422,6 +422,8 @@ class BridgeTests(BridgeTestCase):
         self.assertEqual(cfg["targets"]["agy"]["kind"], "agy")
         cmd_ro = cli.build_command(cfg["targets"]["agy"], self.work, "read-only", session="conv-1", prompt="--help")
         self.assertIn("-p=--help", cmd_ro)
+        self.assertEqual(json.loads(cmd_ro[cmd_ro.index("--settings") + 1])["permissions"]["deny"], ["write_file(*)", "command(*)"])
+        self.assertNotIn("--settings", cli.build_command(cfg["targets"]["agy"], self.work, "workspace-write", prompt="x"))
         self.assertNotIn("--input-format", cmd_ro)
         self.assertNotIn("--dangerously-skip-permissions", cmd_ro)
         self.assertEqual(cmd_ro[cmd_ro.index("--mode") + 1], "plan")

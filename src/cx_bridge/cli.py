@@ -35,6 +35,7 @@ from .inbox import (
     list_session_heartbeats,
     normalize_cwd,
     release_claims,
+    retry_sharing,
     track_delivery,
     validate_body,
     validate_identifier,
@@ -56,6 +57,8 @@ GENERIC_ARG_LIST_KEYS = (
     "cwd_args",
     "doctor_args",
 )
+
+AGY_READ_ONLY = '{"permissions":{"deny":["write_file(*)","command(*)"]}}'
 
 PREAMBLE = """Complete only the user's scoped task. Preserve existing features and files.
 Do not publish, send messages, spend money, or change account settings without
@@ -386,6 +389,9 @@ def build_command(target, cwd, mode, model=None, effort=None, session=None, prom
             agy_mode,
             "--sandbox",
         ]
+        if mode == "read-only":
+            # agy ignores --mode plan while slash commands are disabled, so deny edits and commands outright.
+            cmd += ["--settings", AGY_READ_ONLY]
         if model:
             cmd += ["--model", model]
         if effort:
@@ -684,7 +690,7 @@ def parse_events(path, kind, partial=False, output_format=None):
 
 def read_record(file):
     try:
-        job = json.loads(file.read_text(encoding="utf-8"))
+        job = json.loads(retry_sharing(lambda: file.read_text(encoding="utf-8")))
         required = ("id", "target", "kind", "target_signature", "cwd", "mode", "status")
         if not isinstance(job, dict) or not all(isinstance(job.get(key), str) and job[key] for key in required):
             raise ValueError()
@@ -941,6 +947,9 @@ def execute_job(args, cfg, explicit_session=None, *, allow_write=True, diagnosti
             scope = f"changes from base ref {args.base!r} to HEAD"
             if copying:
                 scope = f"changes from {args.base!r} to HEAD (git diff {workcopy.BASE_TAG}..HEAD)"
+        if copying:
+            scope += (f". The complete diff is also in {workcopy.REVIEW_DIFF}, for tools that can only read files."
+                      " Do not run commands if they need approval")
         prompt = f"Review {scope}. Read surrounding code. Report concrete correctness bugs with file:line and failing cases.\n{prompt}"
     if source:
         # JSON quoting makes the provenance/context boundary explicit; this is data,
@@ -1026,7 +1035,7 @@ def execute_job(args, cfg, explicit_session=None, *, allow_write=True, diagnosti
                 if copy is None:
                     folder = Path(target["copy_dir"]) / job_id if target.get("copy_dir") else directory / "copy"
                     record["copy"] = {"path": str(folder / cwd.name)}
-                    copy = workcopy.create(cwd, folder, directory, getattr(args, "base", None))
+                    copy = workcopy.create(cwd, folder, directory, getattr(args, "base", None), review=args.command == "review")
                 record["copy"], run_cwd = copy, Path(copy["path"])
                 if mode == "workspace-write":
                     record["turn_tree"] = workcopy.snapshot(copy)
@@ -1810,6 +1819,7 @@ def doctor(cfg, timeout=15):
                                 b"--sandbox",
                                 b"--conversation",
                                 b"--add-dir",
+                                b"--settings",
                             )
                         )
                         if not checks["required_flags"]:

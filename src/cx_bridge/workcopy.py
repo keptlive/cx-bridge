@@ -15,6 +15,7 @@ from .inbox import BridgeError
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 BASE_TAG = "cx-base"
+REVIEW_DIFF = ".git/cx-review.diff"  # inside .git, so it is never part of the workspace or of a returned diff
 
 # Left out of non-git workspaces, and never reported as an agent's change.
 NOISE = (
@@ -188,7 +189,7 @@ def snapshot(copy):
     return _git(["write-tree"], git_dir=git_dir, work_tree=work, cwd=work).stdout.decode().strip()
 
 
-def create(source, folder, job_directory, base=None):
+def create(source, folder, job_directory, base=None, review=False):
     """Copy `source` into `folder` for one job. Returns the record kept in job.json."""
     source, folder = Path(source), Path(folder)
     path = folder / (source.name or "workspace")
@@ -208,7 +209,26 @@ def create(source, folder, job_directory, base=None):
     (git_dir / "info" / "exclude").write_text("".join(f"{name}/\n" for name in NOISE) + "*.pyc\n", encoding="utf-8")
     copy = {"path": str(path), "git": str(git_dir), "skipped": skipped}
     copy["base_tree"] = snapshot(copy)
+    if review and (path / ".git").is_dir():
+        _write_review_diff(copy, base)
     return copy
+
+
+def _write_review_diff(copy, base):
+    """Reviewers may have no git, or no permission to run commands, so give them the diff as a file."""
+    path = Path(copy["path"])
+    if base:
+        before, after, store = BASE_TAG, "HEAD", path / ".git"
+    else:
+        # Untracked files belong in the review, so compare HEAD with the whole working copy.
+        store, after = Path(copy["git"]), copy["base_tree"]
+        head = _git(["rev-parse", "HEAD^{tree}"], git_dir=path / ".git", check=False)
+        before = head.stdout.decode().strip()
+        if head.returncode:
+            return
+        _git(["fetch", "-q", str(path / ".git"), "refs/heads/main"], git_dir=store)
+    diff = _git(["diff", "--no-renames", "--no-ext-diff", "--no-textconv", before, after], git_dir=store).stdout
+    (path / REVIEW_DIFF).write_bytes(diff)
 
 
 def _write_diff(copy, before, after, file):

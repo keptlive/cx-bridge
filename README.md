@@ -77,13 +77,13 @@ Service (Section 6)** and the latest Antigravity CLI (`agy`):
 * **Official supported interfaces only:** Every Antigravity run invokes the
   user's own unmodified, locally authenticated `agy` binary through interfaces
   explicitly permitted by Google:
-  * **Headless print mode (`agy -p`):** Launches `agy -p=<prompt> --output-format stream-json --disable-slash-commands --add-dir <cwd> --mode plan|accept-edits --sandbox`
+  * **Headless print mode (`agy -p`):** Launches `agy -p=<prompt> --output-format stream-json --disable-slash-commands --add-dir <cwd> --mode plan|accept-edits --sandbox`, plus `--settings` with deny rules when read-only
     (with `--input-format text` stdin fallback only when a prompt exceeds safe
     cross-OS `argv` length limits).
   * **Agent Client Protocol (`agy acp`):** Supported natively via `kind: "acp"`.
   * **Standard extensions & tools:** Stdio MCP (`cx-bridge mcp --identity agy`)
     and optional official Antigravity IDE CLI chat (`chat_command`).
-* **Explicit user-scoped permissions:** Defaults to read-only `--mode plan --sandbox`,
+* **Explicit user-scoped permissions:** Defaults to read-only (`--mode plan --sandbox` and deny rules),
   never passes `--dangerously-skip-permissions`, and relies solely on each
   user's own existing sign-in for authorized tasks.
 
@@ -337,7 +337,8 @@ authorization.
 * **Codex:** `read-only` sandbox by default; `-w` chooses `workspace-write`,
   with `-a never` noninteractive approval denial.
 * **Antigravity (`agy`):** Uses official `agy -p` headless print mode with
-  `--mode plan --sandbox` by default (read-only research/planning); `-w`
+  `--mode plan --sandbox` and session rules that deny file writes and commands
+  by default; `-w`
   chooses `--mode accept-edits --sandbox` (auto-approve file edits while
   refusing unapproved commands). Never passes `--dangerously-skip-permissions`.
   Any `denied_actions` or non-`SUCCESS` status marks the job `failed`.

@@ -15,7 +15,7 @@ if "--help" in args or "--version" in args:
         raise SystemExit(2)
     help_line = (
         "fake 1.0 -p --print --resume --output-format --strict-mcp-config --setting-sources --tools "
-        "--permission-mode --input-format --disable-slash-commands --mode --sandbox --conversation --add-dir"
+        "--permission-mode --input-format --disable-slash-commands --mode --sandbox --conversation --add-dir --settings"
     )
     print(help_line, file=sys.stderr if kind == "agy" else sys.stdout)
     raise SystemExit(0)
