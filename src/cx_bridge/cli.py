@@ -307,7 +307,7 @@ def resolve_command(target, command_key="command"):
 
 def wrap_host_command(cmd, target, cwd=None):
     if os.name == "nt" and target.get("path_style") == "wsl":
-        first = Path(cmd[0]).name.lower()
+        first = re.split(r"[\\/]", cmd[0])[-1].lower()
         if first not in ("wsl", "wsl.exe"):
             prefix = ["wsl.exe"]
             if target.get("wsl_distro"):

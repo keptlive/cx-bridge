@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 
 from .inbox import BridgeError
@@ -328,5 +329,15 @@ def remove(copy):
     folder = Path(copy["folder"])
     if folder.is_symlink() or not folder.is_dir():
         return False
+    if os.name == "nt":
+        # Git makes its object files read-only, and Windows does not delete such files.
+        for directory, _, names in os.walk(folder):
+            for name in names:
+                file = os.path.join(directory, name)
+                if not os.path.islink(file):
+                    try:
+                        os.chmod(file, stat.S_IWRITE)
+                    except OSError:
+                        pass
     shutil.rmtree(folder, ignore_errors=True)
     return not folder.exists()

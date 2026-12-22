@@ -21,7 +21,7 @@ SRC_ROOT = str(Path(cli.__file__).resolve().parents[1])
 class BridgeTestCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="bridge test ")
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()  # Windows and macOS may name it through a short name or link
         self.work = self.root / "workspace with spaces"
         self.work.mkdir()
         self.config = self.root / "config.json"
@@ -44,7 +44,7 @@ class BridgeTestCase(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def records(self):
-        return [json.loads(p.read_text()) for p in sorted((self.root / "private jobs").glob("*/*/job.json"))]
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted((self.root / "private jobs").glob("*/*/job.json"))]
 
 
 class BridgeTests(BridgeTestCase):
