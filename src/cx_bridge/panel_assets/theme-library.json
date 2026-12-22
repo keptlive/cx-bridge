@@ -1,0 +1,19 @@
+{
+  "id": "library",
+  "label": "Enchanted Library",
+  "eyebrow": "THE READING ROOM",
+  "title": "Good work,",
+  "accent": "well kept.",
+  "mark": "❧",
+  "description": "A quiet reading room: parchment, bookcloth, engraved emblems, and a little lamplight.",
+  "layout": "editorial",
+  "emblemTreatment": "medallion",
+  "cardEdge": "spine",
+  "illustration": "theme-library-scene.svg",
+  "emblems": [
+    {"src": "theme-library-book.svg", "label": "Open book"},
+    {"src": "theme-library-quill.svg", "label": "Quill"},
+    {"src": "theme-library-key.svg", "label": "Library key"},
+    {"src": "theme-library-lantern.svg", "label": "Reading lantern"}
+  ]
+}

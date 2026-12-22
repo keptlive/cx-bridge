@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 from dataclasses import dataclass, field
 import inspect
-import io
 import json
 import os
 from pathlib import Path
@@ -20,6 +19,7 @@ from .inbox import (
     BridgeError,
     ack_message,
     format_provenance,
+    confirm_delivery,
     list_messages,
     validate_identifier,
 )
@@ -208,7 +208,7 @@ def serve_framework_target(
     return 1 if failed else 0
 
 
-def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory, timeout, terminate_fn, env=None):
+def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory, timeout, terminate_fn, env=None, on_start=None):
     """Drive an Agent Client Protocol (ACP) agent over stdio JSON-RPC 2.0."""
     deadline = time.monotonic() + timeout
     written_bytes = 0
@@ -223,6 +223,8 @@ def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory
             stderr=log,
             **kwargs,
         )
+        if on_start is not None:
+            on_start(process)
         line_queue = queue.Queue()
 
         def _reader():
@@ -283,7 +285,7 @@ def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory
                 record_event((json.dumps({"acp_event": "permission_denied", "method": str(method)}) + "\n").encode("utf-8"))
                 send_rpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "Capability disabled"}})
 
-        def await_response(expected_id, allow_method_not_found=False):
+        def await_response(expected_id):
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -314,8 +316,6 @@ def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory
                     handle_agent_request(frame)
                     continue
                 if frame.get("id") == expected_id:
-                    if allow_method_not_found and isinstance(frame.get("error"), dict) and frame["error"].get("code") == -32601:
-                        return frame, "ignored_optional"
                     return frame, "ok"
 
         try:
@@ -377,9 +377,13 @@ def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory
                         "params": {"sessionId": active_session, "modelId": model},
                     }
                 )
-                _, model_status = await_response(3, allow_method_not_found=True)
+                model_response, model_status = await_response(3)
                 if model_status == "timed_out":
                     return 124, "timed_out"
+                if model_status != "ok" or not isinstance(model_response.get("result"), dict) or "error" in model_response:
+                    # Explicit model selection is a requirement, never a silent fallback.
+                    terminate_fn(process)
+                    return 1, "finished"
 
             send_rpc(
                 {
@@ -466,10 +470,7 @@ class BridgeConnector:
             json=True,
             prompt=prompt,
         )
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = self._cli.run_job(ns, cfg)
-        payload = json.loads(out_buf.getvalue())
+        code, payload = self._cli.execute_job(ns, cfg, allow_write=self.allow_write)
         payload["exit_code"] = code
         return payload
 
@@ -488,7 +489,7 @@ class BridgeConnector:
         """Continue a saved cx-bridge job session on its original target."""
         cfg = self._cfg()
         root = self._cli.jobs_root(cfg)
-        parent = self._cli.read_record(self._cli.find_job(root, job))
+        parent = self._cli.refresh_record(self._cli.find_job(root, job))
         if parent["mode"] == "workspace-write" and not self.allow_write:
             raise BridgeError("BridgeConnector is read-only; initialize with allow_write=True to resume write jobs")
         ns = argparse.Namespace(
@@ -504,10 +505,7 @@ class BridgeConnector:
             json=True,
             prompt=prompt,
         )
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = self._cli.run_job(ns, cfg)
-        payload = json.loads(out_buf.getvalue())
+        code, payload = self._cli.execute_job(ns, cfg, allow_write=self.allow_write)
         payload["exit_code"] = code
         return payload
 
@@ -550,10 +548,7 @@ class BridgeConnector:
             json=True,
             prompt=prompt,
         )
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = self._cli.run_job(ns, cfg)
-        payload = json.loads(out_buf.getvalue())
+        code, payload = self._cli.execute_job(ns, cfg, allow_write=self.allow_write)
         payload["exit_code"] = code
         return payload
 
@@ -588,11 +583,7 @@ class BridgeConnector:
             timeout=timeout,
             json=True,
         )
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = self._cli.deliver_say(ns, cfg)
-        raw = out_buf.getvalue().strip()
-        payload = json.loads(raw) if raw else {"ok": code == 0}
+        code, payload = self._cli.execute_say(ns, cfg, allow_write=self.allow_write)
         payload["exit_code"] = code
         return payload
 
@@ -609,7 +600,7 @@ class BridgeConnector:
     ) -> list[dict]:
         """Claim or inspect inline messages addressed to this agent framework."""
         cfg = self._cfg()
-        chosen = target or (self.identity if self.identity in cfg["targets"] else None)
+        chosen = target or self.identity
         msgs = list_messages(
             self._cli.jobs_root(cfg),
             target=chosen,
@@ -621,6 +612,8 @@ class BridgeConnector:
             claimed_by=self.identity,
             limit=limit,
         )
+        if claim:
+            confirm_delivery(self._cli.jobs_root(cfg), msgs)
         return [{**m, "framed": format_provenance(m)} for m in msgs]
 
     def ack(self, message_id: str) -> dict:

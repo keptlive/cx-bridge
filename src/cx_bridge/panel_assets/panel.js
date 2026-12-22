@@ -7,11 +7,12 @@ const labels = {
   sign_in: "Sign-in needed", approval: "Approval needed", missing: "Setup needed",
   unavailable: "Unavailable", unverified: "Unverified", connected: "Connected",
   disabled: "Disabled", running: "Running", succeeded: "Succeeded", failed: "Failed",
-  timed_out: "Timed out", interrupted: "Interrupted", pending: "Pending",
+  timed_out: "Timed out", interrupted: "Interrupted", cancelled: "Cancelled", orphaned: "Runner lost", pending: "Pending",
   delivered: "Delivered", acked: "Acknowledged", acknowledged: "Acknowledged",
+  ready: "Ready", queued: "Queued", scheduled: "Scheduled",
 };
 const state = {
-  view: "activity", job: null, activityRequest: 0, previousActivity: "",
+  view: "agents", job: null, activityRequest: 0, previousActivity: "",
   scanRequest: 0, scanned: false, scanning: false, installing: false,
   package: null, report: null, fileRequest: 0,
 };
@@ -315,7 +316,7 @@ function showView(view) {
     else button.removeAttribute("aria-current");
   }
   if (view === "activity") refreshActivity();
-  else if (!state.scanned) scanConnectors();
+  else if (view === "connectors" && !state.scanned) scanConnectors();
 }
 
 async function start() {

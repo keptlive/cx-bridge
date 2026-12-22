@@ -1,9 +1,11 @@
 """Connector inventory, private panel endpoints, and native agent installation."""
 import json
+import base64
 from pathlib import Path
 import sys
 from threading import Thread
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from http.server import ThreadingHTTPServer
@@ -100,6 +102,66 @@ class PanelTests(unittest.TestCase):
                 del headers["Origin"]
                 with urlopen(Request(url + "/api/activity", headers=headers), timeout=5) as response:
                     self.assertEqual(json.load(response), {"tasks": [], "messages": []})
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
+    def test_agent_panel_routes_keep_outputs_scoped_and_existing_paths_available(self):
+        panel = self.panel()
+        self.save()
+        panel.config_file = self.config
+        models = panel.post("/api/models", {"target": "codex", "cwd": str(self.work)})["models"]
+        agent = panel.post("/api/library/agent", {"name": "Panel agent", "target": "codex", "cwd": str(self.work),
+                           "model": models[0]["id"], "markdown": "Read the task."})
+        task = panel.post("/api/library/task", {"agent_id": agent["id"], "name": "Panel task", "markdown": "Report status."})
+        with patch("cx_bridge.agents.AgentLibrary.start_worker") as start:
+            run = panel.post("/api/library/run", {"task_id": task["id"]})
+            start.assert_called_once()
+        panel.library().execute_next()
+        detail = panel.get("/api/library/result", {"id": [run["id"]]})
+        self.assertEqual(detail["state"], "succeeded")
+        output = panel.get("/api/library/output", {"id": [run["id"]], "path": ["RESULT.md"]})
+        self.assertEqual(base64.b64decode(output["data"]).decode(), detail["result"])
+        with self.assertRaises(cli.BridgeError):
+            panel.get("/api/library/output", {"id": [run["id"]], "path": ["../../private.txt"]})
+        self.assertEqual(panel.get("/api/library", {})["agents"][0]["name"], "Panel agent")
+        self.assertTrue(panel.get("/api/activity", {})["tasks"])
+        self.assertTrue(panel.post("/api/connectors", {})["profiles"])
+        with self.assertRaises(cli.BridgeError):
+            panel.post("/api/scheduler", {"action": "invented"})
+
+    def test_library_http_permissions_and_malformed_requests(self):
+        panel = self.panel()
+        self.save()
+        panel.config_file = self.config
+        with ThreadingHTTPServer(("127.0.0.1", 0), PanelHandler) as server:
+            server.panel = panel
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}"
+                for endpoint in ("/api/library", "/api/library/result?id=bad", "/api/library/output?id=bad&path=file"):
+                    with self.assertRaises(HTTPError) as denied:
+                        urlopen(url + endpoint, timeout=5)
+                    self.assertEqual(denied.exception.code, 403)
+                headers = {"X-CX-Panel": panel.token, "Content-Type": "application/json"}
+                for endpoint, data in (("/api/library/task", {"agent_id": []}), ("/api/library/run", {"task_id": 1}),
+                                       ("/api/models", {"target": "codex", "cwd": []})):
+                    with self.assertRaises(HTTPError) as invalid:
+                        urlopen(Request(url + endpoint, data=json.dumps(data).encode(), headers=headers), timeout=5)
+                    self.assertEqual(invalid.exception.code, 400)
+                with urlopen(Request(url + "/api/library", headers=headers), timeout=5) as response:
+                    self.assertEqual(json.load(response)["agents"], [])
+                for asset in ("/", "/agents.js", "/panel.js", "/panel.css", "/themes.js", "/themes.json",
+                              "/theme-expedition.css", "/theme-expedition-scene.svg"):
+                    with urlopen(url + asset, timeout=5) as response:
+                        self.assertTrue(response.read())
+                        self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
+                        self.assertIn("img-src 'self'", response.headers["Content-Security-Policy"])
+                for missing in ("/theme-missing.css", "/theme-../panel.css", "/theme-celestial.css", "/theme-missing.svg"):
+                    with self.assertRaises(HTTPError) as denied:
+                        urlopen(Request(url + missing, headers=headers), timeout=5)
+                    self.assertEqual(denied.exception.code, 404)
             finally:
                 server.shutdown()
                 thread.join(timeout=5)

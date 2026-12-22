@@ -1,5 +1,7 @@
 """MCP discovery fixture. No inference or network."""
 import json
+from pathlib import Path
+import runpy
 import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -33,8 +35,17 @@ elif args == ["app-server"]:
                  "tools": {"search": {"description": "FIXTURE TOKEN"}}},
                 {"name": "linear", "authStatus": "notLoggedIn", "toolsError": "FIXTURE TOKEN", "tools": {}},
             ]},
+            "model/list": {"data": [
+                {"model": "fixture-terra", "displayName": "Terra (test fixture)", "isDefault": True,
+                 "defaultReasoningEffort": "medium", "supportedReasoningEfforts": [{"reasoningEffort": "medium"}, {"reasoningEffort": "high"}]},
+                {"model": "fixture-sol", "displayName": "Sol (test fixture)", "supportedReasoningEfforts": []},
+                {"model": "fixture-hidden", "displayName": "Hidden", "hidden": True},
+            ], "nextCursor": None},
         }
         if "id" in request:
             print(json.dumps({"id": request["id"], "result": outputs[request["method"]]}), flush=True)
+elif "exec" in args:
+    sys.argv = [str(Path(__file__).with_name("fake_agent.py")), kind, *args]
+    runpy.run_path(sys.argv[0], run_name="__main__")
 else:
     sys.exit(2)

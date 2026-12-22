@@ -86,6 +86,18 @@ tools = bridge.as_tools()
 # -> [bridge_run, bridge_resume, bridge_handoff, bridge_say, bridge_inbox]
 ```
 
+SDK calls return results directly and can overlap in separate threads without
+redirecting the application's stdout/stderr. Saved-session locking still prevents
+simultaneous turns on the same session. Prompts and messages passed through the
+SDK or MCP are literal strings, including `"-"`; only CLI arguments use `-` to
+read stdin. Read-only clients also reject write-capable saved jobs reached through
+`say(..., wake=True)`.
+
+Inbox calls default to the caller's identity even if it is not configured as a
+destination target. Pass `target` explicitly to inspect or claim another queue.
+An MCP server without `--identity` requires an explicit target for claims;
+unfiltered administrative listing remains available with `action: "list"`.
+
 ---
 
 ## 2. Agent Client Protocol Targets (`kind: "acp"`)
@@ -119,6 +131,9 @@ over stdio JSON-RPC 2.0 works natively with `run`, `review`, `resume`
 * If an ACP binary starts its server loop even on `--version`, set
   `"doctor_args": []` on that target so `doctor` checks executable resolution
   without hanging.
+* An explicitly selected model must be accepted by the ACP server. A rejected or
+  unsupported `session/set_model` fails the job before submitting the prompt;
+  the bridge never silently substitutes the provider's default model.
 
 ---
 

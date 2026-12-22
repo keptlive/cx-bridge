@@ -1,0 +1,99 @@
+/* Enchanted Library: legible catalog cards and bookcloth details, not a dark-mode reskin. */
+:root {
+  --bg: #f2ede4;
+  --paper: #fffaf0;
+  --ink: #382f35;
+  --muted: #74686c;
+  --border: #dfd2c1;
+  --accent: #754555;
+  --accent-bg: #f0e3e4;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --mono: Consolas, "Liberation Mono", monospace;
+  --library-display: Georgia, "Times New Roman", serif;
+  --library-bookcloth: #623e4c;
+  --library-brass: #9c7d4b;
+  --heading-font: Georgia, "Times New Roman", serif;
+  --surface-inset: #f7efdf;
+  --surface-toolbar: #e8e0d3;
+  --surface-selected: #f0e3df;
+  --surface-code: #eee6d8;
+  --border-strong: #cdbb9f;
+  --input-border: #bdb09f;
+  --action-hover: #efe3cf;
+  --focus-ring: #9b7745;
+  --card-radius: 4px 8px 8px 4px;
+  --card-shadow: 0 3px 0 #e7ddcc, 0 8px 17px #6e59410a;
+  --hero-art-size: 285px;
+  --emblem-size: 49px;
+}
+body { background: linear-gradient(90deg, #e8dfd1 0, transparent 2%, transparent 98%, #e8dfd1 100%), var(--bg); }
+.topbar { background: var(--library-bookcloth); color: #f8efdd; border-bottom: 3px solid #b79964; }
+.mark { background: transparent; border-color: #bda47f; color: #ead3a5; font: 25px var(--library-display); border-radius: 3px; }
+nav button { color: #e6d7d7; border-radius: 3px 3px 0 0; }
+nav button[aria-current] { background: #f2ede4; color: #623e4c; box-shadow: 0 3px #f2ede4; }
+nav button:hover { color: #fff9ec; background: #795563; }
+nav button[aria-current]:hover { background: #fffaf0; color: #623e4c; }
+.local, .theme-picker, #theme-status { color: #e2d2d0; }
+.theme-picker select { color: #fff8eb; background: #704c59; border-color: #aa8c89; }
+main { padding-top: 31px; }
+#agents .workspace-head { align-items: center; gap: 26px; margin-bottom: 26px; }
+.workspace-intro { flex: 1; }
+.workspace-intro .eyebrow { color: #875a52; font-size: .65rem; letter-spacing: .18em; }
+#agents h1 { font: 400 clamp(2.4rem, 4vw, 3.25rem)/1.06 var(--library-display); margin: 11px 0 15px; letter-spacing: -.03em; }
+#agents h1 em { color: var(--library-bookcloth); font-weight: 400; }
+.workspace-intro > .muted { max-width: 510px; line-height: 1.75; }
+.theme-art { width: var(--hero-art-size); max-width: 29%; height: auto; flex: 0 0 auto; margin: 0 25px 0 0; filter: drop-shadow(0 7px 9px #614c3c10); }
+.runner-bar { background: var(--surface-toolbar); border-color: #d8cab6; border-radius: 4px; }
+.metrics { gap: 16px; margin-bottom: 24px; }
+.metrics > div { background: transparent; border: 0; border-top: 1px solid #bfae94; border-radius: 0; padding: 10px 0 0; display: flex; align-items: baseline; justify-content: space-between; }
+.metrics strong { font: 400 1.7rem var(--library-display); color: #623e4c; }
+.card { border-radius: 5px; }
+.team-card { border: 1px solid #d7c7af; border-left: 5px solid #805765; border-radius: var(--card-radius); box-shadow: var(--card-shadow); padding: 23px; gap: 23px; transition: box-shadow .22s ease, border-color .22s ease; }
+.team-card:nth-child(3n+2) { border-left-color: #62766d; }
+.team-card:nth-child(3n+3) { border-left-color: #9a7b4f; }
+.team-card:hover { box-shadow: 0 4px 0 #ded0bb, 0 12px 22px #6e594112; border-top-color: #b49a78; }
+.agent-identity h2 { font: 400 1.22rem/1.32 var(--library-display); letter-spacing: -.015em; }
+.agent-portrait { width: var(--emblem-size); height: var(--emblem-size); flex-basis: var(--emblem-size); border-radius: 50%; background: #744b59; border: 1px solid #593540; box-shadow: inset 0 0 0 3px #865d6b, inset 0 0 0 4px #b88e83; }
+.agent-emblem { width: 36px; height: 36px; object-fit: contain; transition: transform .3s ease; }
+.team-card:hover .agent-emblem { transform: rotate(-4deg); }
+.card-schedule { background: var(--surface-inset); border: 1px solid #e3d7bf; border-radius: 2px; padding: 17px; box-shadow: inset 0 3px #eee3cb; }
+.card-schedule > .eyebrow, .card-history > .eyebrow { letter-spacing: .15em; font-size: .63rem; }
+.card-task { gap: 14px; }
+.card-task strong { color: #4f3f43; }
+.card-history > details { border-top: 1px dotted #bea98a; padding-top: 13px; }
+.card-history summary { color: #704452; font-weight: 550; }
+.card-history summary::marker { color: #a5814d; }
+.card-run-result { background: #fffdf6; border-left: 2px solid #cbb58c; padding: 3px 0 5px 14px; }
+.button { background: #fffbf2; border-color: var(--border-strong); border-radius: 3px; }
+.button:hover:enabled { background: var(--action-hover); border-color: #a9895c; }
+.button.primary { background: #704452; color: #fff8ec; border-color: #704452; }
+.button.primary:hover:enabled { background: #53323d; }
+.status { border-radius: 2px; padding: 3px 6px; font-size: .69rem; }
+.status[data-state="ready"], .status[data-state="disabled"] { background: #ebe3d5; color: #67563e; }
+.status[data-state="succeeded"], .status[data-state="connected"], .status[data-state="scheduled"] { background: #e3ecdf; color: #3f6244; }
+.status[data-state="running"], .status[data-state="queued"] { background: #eee0e9; color: #754659; }
+.agent-choice { background: var(--paper); }
+.agent-choice:hover { background: #f6eedf; }
+.agent-choice[aria-pressed="true"] { background: var(--surface-selected); border-left-color: #754555; }
+.profile > h3, .schedule-box, .overview-summary { background: #f3eada; }
+.agent-pane textarea, #run-detail { background: #fffdf6; }
+.command code { background: var(--surface-code); }
+.chat-example { background: #efe3df; border-left-color: #8b606a; font-family: var(--library-display); }
+input, select, .agent-pane textarea { border-color: var(--input-border); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-visible { outline-color: var(--focus-ring); }
+@media (max-width: 800px) {
+  .theme-art { width: 200px; max-width: 28%; margin-right: 0; }
+  .team-card { padding: 18px; }
+  .metrics { gap: 12px; }
+}
+@media (max-width: 600px) {
+  #agents .workspace-head { position: relative; align-items: start; }
+  .workspace-intro { position: relative; z-index: 1; }
+  .theme-art { position: absolute; right: 0; top: 0; width: 110px; max-width: 28%; opacity: .3; margin: 0; }
+  #agents h1 { font-size: 2.45rem; }
+  .workspace-intro > .muted { max-width: 300px; }
+  .metrics > div { display: grid; gap: 5px; font-size: .75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

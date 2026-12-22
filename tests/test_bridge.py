@@ -21,7 +21,7 @@ SRC_ROOT = str(Path(cli.__file__).resolve().parents[1])
 class BridgeTestCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="bridge test ")
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()  # Windows and macOS may name it through a short name or link
         self.work = self.root / "workspace with spaces"
         self.work.mkdir()
         self.config = self.root / "config.json"
@@ -44,7 +44,7 @@ class BridgeTestCase(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def records(self):
-        return [json.loads(p.read_text()) for p in sorted((self.root / "private jobs").glob("*/*/job.json"))]
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted((self.root / "private jobs").glob("*/*/job.json"))]
 
 
 class BridgeTests(BridgeTestCase):
@@ -364,7 +364,7 @@ class BridgeTests(BridgeTestCase):
     def test_windows_codex_rejects_linux_unc_workspace_without_mirroring(self):
         target = {"kind": "codex", "command": ["codex.exe"], "path_style": "windows"}
         with patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "\\\\wsl.localhost\\Ubuntu\\home\\project\n")):
-            with self.assertRaisesRegex(cli.BridgeError, "No automatic mirror"):
+            with self.assertRaisesRegex(cli.BridgeError, "copy_dir"):
                 cli.native_path(Path("/home/project"), target)
         with patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "C:\\project with spaces\n")):
             self.assertEqual(cli.native_path(Path("/mnt/c/project with spaces"), target), "C:\\project with spaces")
@@ -422,6 +422,8 @@ class BridgeTests(BridgeTestCase):
         self.assertEqual(cfg["targets"]["agy"]["kind"], "agy")
         cmd_ro = cli.build_command(cfg["targets"]["agy"], self.work, "read-only", session="conv-1", prompt="--help")
         self.assertIn("-p=--help", cmd_ro)
+        self.assertEqual(json.loads(cmd_ro[cmd_ro.index("--settings") + 1])["permissions"]["deny"], ["write_file(*)", "command(*)"])
+        self.assertNotIn("--settings", cli.build_command(cfg["targets"]["agy"], self.work, "workspace-write", prompt="x"))
         self.assertNotIn("--input-format", cmd_ro)
         self.assertNotIn("--dangerously-skip-permissions", cmd_ro)
         self.assertEqual(cmd_ro[cmd_ro.index("--mode") + 1], "plan")
@@ -504,6 +506,27 @@ class BridgeTests(BridgeTestCase):
                 self.assertEqual(job["mode"], "read-only")
                 self.assertIn(f"seed-{src}", out)
 
+    def use_agy(self):
+        self.cfg["targets"]["agy"] = {"kind": "agy", "command": [sys.executable, str(FAKE), "agy"]}
+        self.save()
+
+    def test_antigravity_read_only_job_cannot_create_a_file(self):
+        self.use_agy()
+        made = self.work / "made.txt"
+        self.assertEqual(self.call("run", "--to", "agy", "-C", str(self.work), "WRITE made.txt=1")[0], 0)
+        self.assertFalse(made.exists())
+        self.assertEqual(self.call("run", "--to", "agy", "-w", "-C", str(self.work), "WRITE made.txt=1")[0], 0)
+        self.assertTrue(made.exists())
+
+    def test_empty_read_only_answer_marked_success_is_a_failure(self):
+        self.use_agy()
+        for prompt, error in (("EMPTY_ANSWER", "empty_answer"), ("EMPTY_ANSWER DENY", "provider_incomplete_or_failed")):
+            code, out, _ = self.call("run", "--to", "agy", "-C", str(self.work), "--json", prompt)
+            job = json.loads(out)["job"]
+            self.assertEqual((code, job["status"], job["error"]), (1, "failed", error))
+        # A job that edits may have nothing to say.
+        self.assertEqual(self.call("run", "--to", "agy", "-w", "-C", str(self.work), "EMPTY_ANSWER")[0], 0)
+
     def test_antigravity_failure_denied_actions_malformed_and_timeout_salvage(self):
         self.cfg["targets"]["agy"] = {"kind": "agy", "command": [sys.executable, str(FAKE), "agy"]}
         self.save()
@@ -557,7 +580,7 @@ class BridgeTests(BridgeTestCase):
             env = cli.provider_env(wsl_target)
             self.assertIn("BRIDGE_FIXTURE_VALUE/u", env["WSLENV"])
             win_agy = {"kind": "agy", "command": ["agy.exe"], "path_style": "windows"}
-            with self.assertRaisesRegex(cli.BridgeError, "No automatic mirror"):
+            with self.assertRaisesRegex(cli.BridgeError, "copy_dir"):
                 cli.native_path(r"\\wsl.localhost\Ubuntu\home\matt\repo", win_agy)
 
     def test_codex_bin_dir_and_rotated_hash_executable_resolution(self):
@@ -1052,6 +1075,8 @@ class BridgeTests(BridgeTestCase):
         self.assertTrue(_cwd_matches(r"C:\Users\Matt\projects\repo", "/mnt/c/Users/Matt/projects/repo", True))
         self.assertTrue(_cwd_matches(r"C:\Users\Matt\projects\repo", "/mnt/c/Users/Matt/projects/repo/sub", True))
         self.assertFalse(_cwd_matches(r"C:\Users\Matt\projects\repo", "/mnt/c/Users/Matt/projects/repo-other", True))
+        if sys.platform == "darwin":
+            return  # no WSL there, and /home is a link that changes the path
         with patch.dict(os.environ, {"WSL_DISTRO_NAME": "Ubuntu"}):
             self.assertTrue(
                 _cwd_matches(

@@ -1,0 +1,20 @@
+{
+  "id": "maritime",
+  "label": "Maritime",
+  "eyebrow": "THE CAPTAIN'S LOG",
+  "title": "A steady course,",
+  "accent": "for your agents.",
+  "mark": "⚓",
+  "description": "Ivory charts, deep navy and engraved brass details, with sailboat, anchor, lighthouse and compass emblems.",
+  "layout": "balanced",
+  "emblemTreatment": "medallion",
+  "cardEdge": "rule",
+  "artMotion": "hover",
+  "illustration": "theme-maritime-scene.svg",
+  "emblems": [
+    { "src": "theme-maritime-sailboat.svg", "label": "Sailboat" },
+    { "src": "theme-maritime-anchor.svg", "label": "Anchor" },
+    { "src": "theme-maritime-lighthouse.svg", "label": "Lighthouse" },
+    { "src": "theme-maritime-compass.svg", "label": "Compass rose" }
+  ]
+}

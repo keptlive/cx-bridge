@@ -1,0 +1,19 @@
+{
+  "id": "expedition",
+  "label": "Expedition",
+  "eyebrow": "THE FIELD JOURNAL",
+  "title": "A clear path,",
+  "accent": "to good work.",
+  "mark": "⌖",
+  "description": "An expedition field journal in forest green, warm paper and brass, with terrain maps and engraved trail emblems.",
+  "layout": "balanced",
+  "emblemTreatment": "medallion",
+  "cardEdge": "spine",
+  "illustration": "theme-expedition-scene.svg",
+  "emblems": [
+    { "src": "theme-expedition-compass.svg", "label": "Compass" },
+    { "src": "theme-expedition-mountain.svg", "label": "Mountain" },
+    { "src": "theme-expedition-lantern.svg", "label": "Lantern" },
+    { "src": "theme-expedition-trail.svg", "label": "Trail marker" }
+  ]
+}

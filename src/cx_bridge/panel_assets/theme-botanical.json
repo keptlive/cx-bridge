@@ -1,0 +1,19 @@
+{
+  "id": "botanical",
+  "label": "Botanical Garden",
+  "eyebrow": "THE GARDEN ROOM",
+  "title": "Good work,",
+  "accent": "given room to grow.",
+  "mark": "❧",
+  "description": "A bright botanical journal with specimen-paper cards, fresh greens, and leaf, blossom, bee, and seedpod emblems.",
+  "illustration": "theme-botanical-scene.svg",
+  "layout": "editorial",
+  "emblemTreatment": "medallion",
+  "cardEdge": "rule",
+  "emblems": [
+    { "src": "theme-botanical-leaf.svg", "label": "Leaf" },
+    { "src": "theme-botanical-blossom.svg", "label": "Blossom" },
+    { "src": "theme-botanical-bee.svg", "label": "Bee" },
+    { "src": "theme-botanical-seedpod.svg", "label": "Seedpod" }
+  ]
+}

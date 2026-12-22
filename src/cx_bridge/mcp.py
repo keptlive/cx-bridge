@@ -1,8 +1,7 @@
 """Zero-dependency JSON-RPC 2.0 stdio MCP server for cx-bridge."""
 import argparse
-import contextlib
-import io
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -11,7 +10,8 @@ from .activity import board
 from .inbox import (
     BridgeError,
     ack_message,
-    format_provenance,
+    as_shown,
+    confirm_delivery,
     list_messages,
     validate_identifier,
 )
@@ -20,8 +20,36 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 
+def _agent_schemas():
+    string = {"type": "string"}
+    definitions = [
+        ("bridge_models", "List models reported by a selected Codex profile without running inference.",
+         {"target": string, "cwd": string}, ["target", "cwd"]),
+        ("bridge_agents", "Read named workers, their Markdown task files, schedules, and recent outputs.", {}, []),
+        ("bridge_agent_save", "Create or edit a user-requested named Codex worker. Choose its model from bridge_models; supply revision when editing.",
+         {"id": string, "revision": string, "name": string, "target": string, "model": string,
+          "effort": string, "cwd": string, "write": {"type": "boolean"}, "markdown": string},
+         ["name", "target", "model", "cwd", "markdown"]),
+        ("bridge_task_save", "Save a user-defined Markdown task. Automatic schedules require --allow-schedule and explicit user direction; times include a timezone. Repeat intervals are seconds.",
+         {"id": string, "revision": string, "agent_id": string, "name": string, "markdown": string,
+          "enabled": {"type": "boolean"}, "interval": {"type": "integer", "enum": [0, 3600, 86400, 604800]}, "next_run": string},
+         ["agent_id", "name", "markdown"]),
+        ("bridge_agent_run", "Queue one authorized named worker task in the background and return a run ID. Use bridge_agent_result to read completion and outputs.",
+         {"task_id": string}, ["task_id"]),
+        ("bridge_agent_result", "Read a named worker run, exact Markdown input snapshots, final report, and generated file inventory.",
+         {"run_id": string}, ["run_id"]),
+        ("bridge_poll_sources", "List locally configured read-only MCP poll sources for event triggers. No inference or credentials.", {}, []),
+        ("bridge_trigger_save", "Attach a user-requested folder watch or MCP poll source to a task. First poll baselines existing items; new items trigger automatically. Enabling requires --allow-schedule.",
+         {"id": string, "revision": string, "task_id": string, "kind": {"type": "string", "enum": ["folder", "mcp"]},
+          "source": string, "pattern": string, "enabled": {"type": "boolean"}, "poll_seconds": {"type": "integer", "minimum": 30, "maximum": 3600}},
+         ["task_id", "kind", "source"]),
+    ]
+    return [{"name": name, "description": description, "inputSchema": {"type": "object", "properties": properties,
+             "required": required, "additionalProperties": False}} for name, description, properties, required in definitions]
+
+
 def _tool_schemas():
-    return [
+    return _agent_schemas() + [
         {
             "name": "bridge_targets",
             "description": "List configured cx-bridge targets and workspace mappings (never exposes secret env values).",
@@ -38,6 +66,7 @@ def _tool_schemas():
                     "cwd": {"type": "string", "description": "Working directory path (mutually exclusive with workspace)."},
                     "workspace": {"type": "string", "description": "Named workspace profile."},
                     "write": {"type": "boolean", "description": "Request workspace-write mode (requires --allow-write on server)."},
+                    "copy": {"type": "boolean", "description": "Work in a private copy; edits come back as a diff in the job record."},
                     "model": {"type": "string"},
                     "effort": {"type": "string"},
                     "agent": {"type": "string", "description": "Optional custom agent name for Antigravity or Claude targets."},
@@ -65,6 +94,16 @@ def _tool_schemas():
                     "timeout": {"type": "number"},
                 },
                 "required": ["job", "prompt"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "bridge_cancel",
+            "description": "Stop a running cx-bridge job, including one whose bridge process died.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"job": {"type": "string", "description": "Saved cx-bridge job ID."}},
+                "required": ["job"],
                 "additionalProperties": False,
             },
         },
@@ -189,26 +228,90 @@ def _read_frame(instream):
 def _write_frame(outstream, payload, mode):
     encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     if mode == "content-length":
-        outstream.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
+        frame = f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded
     else:
-        outstream.write(encoded + b"\n")
+        frame = encoded + b"\n"
+    while frame:
+        # An unbuffered stream may take only part of the frame.
+        written = outstream.write(frame)
+        frame = frame[written:] if written is not None else b""
     outstream.flush()
 
 
-def _capture_cli_json(cli_mod, cfg, namespace):
-    out_buf, err_buf = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-        code = cli_mod.run_job(namespace, cfg)
-    raw = out_buf.getvalue().strip()
-    parsed = json.loads(raw) if raw else {"exit_code": code}
-    return code, parsed
-
-
-def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
+def _validate_arguments(name, arguments):
+    """Validate the flat tool schemas before accessing or interpreting inputs."""
+    if not isinstance(name, str):
+        raise BridgeError("Tool name must be a string")
+    schema = next((tool["inputSchema"] for tool in _tool_schemas() if tool["name"] == name), None)
+    if schema is None:
+        raise BridgeError(f"Unknown MCP tool: {name}")
     if not isinstance(arguments, dict):
         raise BridgeError("Tool arguments must be an object")
+    if any(key not in schema["properties"] for key in arguments):
+        raise BridgeError("Unexpected tool argument")
+    for key in schema.get("required", []):
+        if key not in arguments:
+            raise BridgeError(f"Missing required argument: {key}")
+    for key, value in arguments.items():
+        spec = schema["properties"][key]
+        kind = spec["type"]
+        valid = {
+            "string": isinstance(value, str),
+            "boolean": type(value) is bool,
+            "integer": type(value) is int,
+            "number": type(value) in (int, float),
+        }[kind]
+        if not valid:
+            raise BridgeError(f"Argument {key} must be {kind}")
+        if kind == "string":
+            try:
+                value.encode("utf-8")
+            except UnicodeError as exc:
+                raise BridgeError(f"Argument {key} must be valid UTF-8") from exc
+        if kind in ("integer", "number"):
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                finite = False
+            if not finite or (key == "timeout" and value <= 0):
+                raise BridgeError(f"Argument {key} must be a positive finite number")
+            if ("minimum" in spec and value < spec["minimum"]) or ("maximum" in spec and value > spec["maximum"]):
+                raise BridgeError(f"Argument {key} is out of range")
+        if "enum" in spec and value not in spec["enum"]:
+            raise BridgeError(f"Invalid value for argument {key}")
+
+
+def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments, *, allow_schedule=False, claims=None):
+    _validate_arguments(name, arguments)
     cfg = cli_mod.load_config(config_file)
     root = cli_mod.jobs_root(cfg)
+
+    if name in {schema["name"] for schema in _agent_schemas()}:
+        from .agents import AgentLibrary
+        library = AgentLibrary(cli_mod, config_file)
+        if name == "bridge_models":
+            return False, {"models": library.models(arguments["target"], arguments["cwd"])}
+        if name == "bridge_agents":
+            return False, library.overview()
+        if name == "bridge_poll_sources":
+            return False, {"sources": library.triggers().source_names()}
+        if name == "bridge_trigger_save":
+            result = library.triggers().save(arguments, allow_write=allow_write, allow_schedule=allow_schedule)
+            if result["enabled"]:
+                library.start_worker()
+            return False, result
+        if name == "bridge_agent_save":
+            return False, library.save_agent(arguments, allow_write=allow_write)
+        if name == "bridge_task_save":
+            result = library.save_task(arguments, allow_write=allow_write, allow_schedule=allow_schedule)
+            if result["enabled"]:
+                library.start_worker()
+            return False, result
+        if name == "bridge_agent_run":
+            result = library.queue_run(arguments["task_id"], allow_write=allow_write)
+            library.start_worker()
+            return False, result
+        return False, library.run_detail(arguments["run_id"])
 
     if name == "bridge_targets":
         return False, {
@@ -230,6 +333,7 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
             cwd=arguments.get("cwd"),
             workspace=arguments.get("workspace"),
             write=want_write,
+            copy=bool(arguments.get("copy", False)),
             base=None,
             model=arguments.get("model"),
             effort=arguments.get("effort"),
@@ -240,12 +344,12 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
             json=True,
             prompt=arguments.get("prompt", ""),
         )
-        code, payload = _capture_cli_json(cli_mod, cfg, ns)
+        code, payload = cli_mod.execute_job(ns, cfg, allow_write=allow_write)
         return code != 0, payload
 
     if name == "bridge_resume":
         job_file = cli_mod.find_job(root, arguments.get("job", ""))
-        parent = cli_mod.read_record(job_file)
+        parent = cli_mod.refresh_record(job_file)
         if parent["mode"] == "workspace-write" and not allow_write:
             raise BridgeError("MCP server is read-only; start `cx-bridge mcp --allow-write` to resume workspace-write jobs")
         ns = argparse.Namespace(
@@ -261,8 +365,14 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
             json=True,
             prompt=arguments.get("prompt", ""),
         )
-        code, payload = _capture_cli_json(cli_mod, cfg, ns)
+        code, payload = cli_mod.execute_job(ns, cfg, allow_write=allow_write)
         return code != 0, payload
+
+    if name == "bridge_cancel":
+        job = cli_mod.read_record(cli_mod.find_job(root, arguments["job"]))
+        if job["mode"] == "workspace-write" and not allow_write:
+            raise BridgeError("MCP server is read-only; start `cx-bridge mcp --allow-write` to cancel workspace-write jobs")
+        return False, {"job": cli_mod.cancel_job(root, job["id"])}
 
     if name == "bridge_say":
         want_write = bool(arguments.get("write", False))
@@ -285,11 +395,7 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
             timeout=None,
             json=True,
         )
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            code = cli_mod.deliver_say(ns, cfg)
-        raw = out_buf.getvalue().strip()
-        payload = json.loads(raw) if raw else {"ok": code == 0}
+        code, payload = cli_mod.execute_say(ns, cfg, allow_write=allow_write)
         return code != 0, payload
 
     if name == "bridge_inbox":
@@ -302,7 +408,9 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
             return False, {"acked": acked}
         if action not in ("list", "claim"):
             raise BridgeError("action must be 'list', 'claim', or 'ack'")
-        target = arguments.get("target") or (identity if identity in cfg["targets"] else None)
+        target = arguments.get("target") or identity
+        if action == "claim" and not target:
+            raise BridgeError("Specify a target or start MCP with --identity before claiming messages")
         limit = int(arguments.get("limit") or 25)
         if not (1 <= limit <= 100):
             raise BridgeError("limit must be between 1 and 100")
@@ -317,9 +425,13 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
             claimed_by=identity or arguments.get("session_id") or "mcp-inbox",
             limit=limit,
         )
+        if action == "claim" and claims is None:
+            confirm_delivery(root, msgs)
+        elif action == "claim":
+            claims.append((root, msgs))
         return False, {
             "count": len(msgs),
-            "messages": [{**m, "framed": format_provenance(m)} for m in msgs],
+            "messages": [as_shown(m, claimed=action == "claim") for m in msgs],
         }
 
     if name == "bridge_board":
@@ -327,13 +439,13 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
         if type(limit) is not int or not 1 <= limit <= 100:
             raise BridgeError("limit must be an integer between 1 and 100")
         file = cli_mod.find_job(root, arguments["job"]) if arguments.get("job") else None
-        return False, board(root, cli_mod.read_record, job_file=file, target=arguments.get("target"),
+        return False, board(root, cli_mod.refresh_record, job_file=file, target=arguments.get("target"),
                             group=arguments.get("group"), limit=limit)
 
     if name == "bridge_jobs":
         if arguments.get("job"):
             file = cli_mod.find_job(root, arguments["job"])
-            job = cli_mod.read_record(file)
+            job = cli_mod.refresh_record(file)
             result_path = file.parent / "result.md"
             result = result_path.read_text(encoding="utf-8") if result_path.is_file() else ""
             return False, {"job": job, "result": result}
@@ -343,7 +455,7 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
         rows = []
         for file in sorted(root.glob("*/*/job.json"))[-limit:]:
             try:
-                rows.append(cli_mod.read_record(file))
+                rows.append(cli_mod.refresh_record(file))
             except BridgeError:
                 continue
         return False, {"jobs": rows}
@@ -351,7 +463,7 @@ def _execute_tool(cli_mod, config_file, allow_write, identity, name, arguments):
     raise BridgeError(f"Unknown MCP tool: {name}")
 
 
-def serve_mcp(cli_mod, config_file, *, allow_write=False, identity=None, instream=None, outstream=None):
+def serve_mcp(cli_mod, config_file, *, allow_write=False, identity=None, allow_schedule=False, instream=None, outstream=None):
     if identity is not None:
         validate_identifier(identity, "identity")
     config_file = Path(config_file).expanduser()
@@ -401,8 +513,10 @@ def serve_mcp(cli_mod, config_file, *, allow_write=False, identity=None, instrea
         elif method == "tools/call":
             tool_name = params.get("name")
             tool_args = params.get("arguments", {})
+            claims = []
             try:
-                is_err, result_obj = _execute_tool(cli_mod, config_file, allow_write, identity, tool_name, tool_args)
+                is_err, result_obj = _execute_tool(cli_mod, config_file, allow_write, identity, tool_name, tool_args,
+                                                   allow_schedule=allow_schedule, claims=claims)
                 _write_frame(
                     out,
                     {
@@ -428,6 +542,11 @@ def serve_mcp(cli_mod, config_file, *, allow_write=False, identity=None, instrea
                     },
                     mode,
                 )
+            for root, messages in claims:
+                try:
+                    confirm_delivery(root, messages)
+                except (BridgeError, OSError):
+                    pass  # the reply is out; the messages return to the inbox and may be shown again
         else:
             _write_frame(
                 out,

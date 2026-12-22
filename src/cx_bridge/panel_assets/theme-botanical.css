@@ -1,0 +1,108 @@
+/* Botanical Garden: specimen-paper surfaces, useful labels, and quiet growth. */
+:root {
+  --bg: #f3f5ec;
+  --paper: #fffef8;
+  --ink: #293c31;
+  --muted: #596b5c;
+  --border: #d4ddcb;
+  --accent: #386446;
+  --accent-bg: #e5eddf;
+  --botanical-moss: #386446;
+  --botanical-clay: #a46352;
+  --botanical-rose: #eedbd6;
+  --botanical-display: Georgia, "Times New Roman", serif;
+  --surface-inset: #eef2e7;
+  --surface-toolbar: #e8eddd;
+  --surface-selected: #e7eedf;
+  --surface-code: #edf1e5;
+  --border-strong: #b7c4aa;
+  --action-hover: #e9efdf;
+  --input-border: #aebb9f;
+  --focus-ring: #6f8243;
+  --heading-font: var(--botanical-display);
+  --card-radius: 5px 19px 5px 5px;
+  --card-shadow: 3px 4px 0 #dfe5d4;
+  --hero-art-size: 258px;
+  --emblem-size: 43px;
+}
+body { background: radial-gradient(ellipse at 90% 0%, #e8eddd 0, transparent 42%), var(--bg); }
+.topbar { background: #fffef7; border-bottom-color: #cbd5bd; }
+.wordmark { letter-spacing: .015em; }
+.mark { color: #386446; background: #edf2e5; border-color: #bdcba9; border-radius: 50% 50% 40% 40%; font: 24px var(--botanical-display); }
+nav button { border-radius: 3px; color: #576a59; }
+nav button[aria-current] { background: #e9efdf; color: #31543c; box-shadow: inset 0 -2px #7f9865; }
+nav button:hover { background: #f1f4e9; color: #294b33; }
+.local, .theme-picker { color: #596b5c; }
+.theme-picker select { border-color: #b9c7ab; background: #fffef7; }
+#agents .workspace-head { gap: 28px; margin-bottom: 25px; align-items: center; }
+.workspace-intro { flex: 1; min-width: 0; }
+#agents h1 { font: 400 clamp(2.3rem, 4.1vw, 3.25rem)/1.09 var(--botanical-display); letter-spacing: -.035em; margin: 9px 0 14px; color: #2f4a35; }
+#agents h1 em { font-weight: 400; color: #58724f; }
+.workspace-intro > .muted { font-size: .86rem; line-height: 1.75; }
+.eyebrow { color: #627849; font-size: .63rem; letter-spacing: .18em; font-weight: 650; }
+.theme-art { width: 258px; height: 214px; flex: 0 0 258px; object-fit: contain; margin-right: 3%; filter: drop-shadow(0 5px 6px #4864380a); }
+#new-agent { border-color: #aebb9f; background: #fffef7; }
+.runner-bar { background: var(--surface-toolbar); border-color: #cdd7bf; border-radius: 5px; }
+.runner-bar .button { background: #f9fbf3; border-color: #b3c1a5; }
+.metrics { gap: 12px; margin-bottom: 21px; }
+.metrics > div { border: 1px solid #d0dac4; border-radius: 3px; background: #fcfdf6; border-left: 3px solid #91a77a; padding: 13px 17px; }
+.metrics > div:nth-child(2) { border-left-color: #bd9187; }
+.metrics > div:nth-child(3) { border-left-color: #b3a26d; }
+.metrics strong { color: #35563b; font: 400 1.7rem var(--botanical-display); }
+.button { border-color: #b7c4aa; border-radius: 4px; color: #35533c; font-weight: 550; transition: background .2s ease, border-color .2s ease, transform .2s ease; }
+.button:hover:enabled { background: #edf2e3; border-color: #839c70; transform: translateY(-1px); }
+.button:active:enabled { transform: translateY(0); }
+.button.primary { background: #3e6646; border-color: #3e6646; color: #fffef9; }
+.button.primary:hover:enabled { background: #2e5236; }
+.card { border-color: #d1dbc6; border-radius: 5px; }
+.team-card { border-radius: var(--card-radius); padding: 23px; box-shadow: var(--card-shadow); position: relative; transition: border-color .25s ease, box-shadow .25s ease; }
+.team-card::before { content: ""; position: absolute; top: 0; right: 20px; width: 42px; height: 3px; background: #9cac83; border-radius: 0 0 2px 2px; }
+.team-card:hover { border-color: #afc09e; box-shadow: 3px 5px 0 #d4dfc8; }
+.agent-identity { gap: 14px; }
+.agent-identity h2 { font: 400 1.22rem/1.35 var(--botanical-display); color: #304d37; letter-spacing: -.02em; }
+.agent-portrait { width: 50px; height: 56px; flex: 0 0 50px; border-radius: 46% 46% 42% 42%; border: 1px solid #bdcba9; background: #f0f4e7; transition: transform .35s ease; }
+.agent-emblem { width: 39px; height: 43px; object-fit: contain; }
+.agent-portrait[data-emblem-variant="1"], .portrait-1 { background: #f6ede8; border-color: #d4bdb3; }
+.agent-portrait[data-emblem-variant="2"], .portrait-2 { background: #f5f0dd; border-color: #d6c998; }
+.agent-portrait[data-emblem-variant="3"], .portrait-3 { background: #edece2; border-color: #c5c7ad; }
+.team-card:hover .agent-portrait { transform: rotate(-3deg); }
+.card-schedule { background: var(--surface-inset); border: 1px solid #dce4d2; border-radius: 3px; padding: 16px; }
+.card-history summary { color: #3b6043; font-weight: 550; }
+.card-history summary::marker { color: #7b9461; }
+.card-history > details { border-top-color: #dbe2d2; }
+.card-run-result { background: #fafbf4; border-left: 2px solid #c5d3b7; padding-left: 13px; }
+.status { border-radius: 3px; font-weight: 600; }
+.status[data-state="ready"], .status[data-state="disabled"] { background: #edf0e8; color: #53634a; }
+.status[data-state="succeeded"], .status[data-state="connected"], .status[data-state="scheduled"], .status[data-state="acknowledged"] { background: #e2ecda; color: #335b3b; }
+.status[data-state="running"], .status[data-state="queued"], .status[data-state="delivered"] { background: #e8e9f2; color: #555678; }
+.status[data-state="pending"], .status[data-state="approval"], .status[data-state="sign_in"] { background: #f4ecd2; color: #725a24; }
+.status[data-state="failed"], .status[data-state="timed_out"], .status[data-state="unavailable"] { background: #f6e4dc; color: #8a4336; }
+.profile > h3, .schedule-box, .overview-summary { background: var(--surface-inset); }
+.agent-choice { background: #fffef8; }
+.agent-choice:hover { background: #f4f6eb; }
+.agent-choice[aria-pressed="true"] { background: var(--surface-selected); border-left-color: #739061; }
+.agent-tabs button[aria-pressed="true"] { color: #3c6142; border-color: #739061; }
+.agent-pane textarea, #run-detail { background: #fffef8; border-color: #c0cdb2; }
+input, select { border-color: #aebb9f; }
+.command code { background: var(--surface-code); }
+.chat-example { background: #eaf0e1; border-left-color: #789363; }
+.notice.error { color: #8a4336; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #6f8243; outline-offset: 3px; }
+@media (max-width: 850px) {
+  .theme-art { width: 185px; height: 180px; flex-basis: 185px; margin-right: 0; }
+  #agents h1 { font-size: 2.55rem; }
+}
+@media (max-width: 600px) {
+  #agents .workspace-head { position: relative; gap: 12px; }
+  .workspace-intro { position: relative; z-index: 1; }
+  .theme-art { position: absolute; width: 80px; height: 110px; right: 0; top: -3px; opacity: .35; }
+  #agents h1 { font-size: 2.22rem; max-width: 310px; }
+  .workspace-intro > .muted { max-width: 295px; }
+  .team-card { padding: 18px; }
+  .metrics { gap: 6px; }
+  .metrics > div { padding: 10px; font-size: .72rem; }
+  .agent-identity { gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
