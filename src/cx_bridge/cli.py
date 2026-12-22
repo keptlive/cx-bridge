@@ -2137,12 +2137,14 @@ def main(argv=None):
             rows = []
             for file in sorted(jobs_root(cfg).glob("*/*/job.json"))[-args.limit :]:
                 try:
-                    job = refresh_record(file)
-                    rows.append(job)
-                    if not args.json:
-                        print(job["id"], job["target"], job["status"], "exit=" + str(job.get("exit_code")))
+                    rows.append(refresh_record(file))
                 except (BridgeError, ValueError, KeyError):
                     print(f"Invalid record: {file}", file=sys.stderr)
+            # Job IDs only resolve to a second; keep the newest last.
+            rows.sort(key=lambda job: str(job.get("started_at") or ""))
+            if not args.json:
+                for job in rows:
+                    print(job["id"], job["target"], job["status"], "exit=" + str(job.get("exit_code")))
             if args.json:
                 print(json.dumps(rows, ensure_ascii=False))
             return 0
