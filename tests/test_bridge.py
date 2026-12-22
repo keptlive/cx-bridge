@@ -1075,6 +1075,8 @@ class BridgeTests(BridgeTestCase):
         self.assertTrue(_cwd_matches(r"C:\Users\Matt\projects\repo", "/mnt/c/Users/Matt/projects/repo", True))
         self.assertTrue(_cwd_matches(r"C:\Users\Matt\projects\repo", "/mnt/c/Users/Matt/projects/repo/sub", True))
         self.assertFalse(_cwd_matches(r"C:\Users\Matt\projects\repo", "/mnt/c/Users/Matt/projects/repo-other", True))
+        if sys.platform == "darwin":
+            return  # no WSL there, and /home is a link that changes the path
         with patch.dict(os.environ, {"WSL_DISTRO_NAME": "Ubuntu"}):
             self.assertTrue(
                 _cwd_matches(

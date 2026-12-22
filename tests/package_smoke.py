@@ -18,7 +18,7 @@ def main():
     fw_fixture = Path(__file__).with_name("fake_framework_agent.py").resolve(strict=True)
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
     with tempfile.TemporaryDirectory(prefix="cx-package-smoke-") as temp:
-        root = Path(temp)
+        root = Path(temp).resolve()  # Windows may name it through a short name
         venv = root / "venv"
         subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True, capture_output=True, env=env)
         bin_dir = venv / ("Scripts" if os.name == "nt" else "bin")
