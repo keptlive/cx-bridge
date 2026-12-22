@@ -59,7 +59,7 @@ input[type="file"] { width: 100%; max-width: 100%; }
 .path, code { font-family: var(--mono); overflow-wrap: anywhere; }
 .toolbar .path { padding-bottom: 6px; max-width: 100%; }
 .status { display: inline-block; color: #343f56; background: #ecf0f6; border-radius: 4px; font-weight: 600; font-size: .73rem; padding: 2px 6px; white-space: nowrap; }
-.status[data-state="succeeded"], .status[data-state="connected"], .status[data-state="acknowledged"] { background: #e6f6ed; color: #17623b; }
+.status[data-state="succeeded"], .status[data-state="connected"], .status[data-state="acked"], .status[data-state="acknowledged"] { background: #e6f6ed; color: #17623b; }
 .status[data-state="running"], .status[data-state="delivered"] { background: var(--accent-bg); color: #333a86; }
 .status[data-state="sign_in"], .status[data-state="approval"], .status[data-state="pending"] { background: #fff0ce; color: #75500b; }
 .status[data-state="failed"], .status[data-state="timed_out"], .status[data-state="unavailable"] { background: #fdecec; color: #8d2736; }

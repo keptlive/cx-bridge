@@ -59,8 +59,31 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 To verify the installed console entry point from a clean environment, build a
 wheel with `python -m pip wheel --no-deps --wheel-dir dist .`, then run
-`python tests/package_smoke.py dist/cx_agent_bridge-0.3.0-py3-none-any.whl`.
+`python tests/package_smoke.py dist/cx_agent_bridge-0.5.1-py3-none-any.whl`.
 The smoke test uses deterministic fixtures, so it consumes no model usage.
+
+## Google Antigravity Compliance
+
+`cx-bridge` is compliant with the **Google Antigravity Additional Terms of
+Service (Section 6)** and the latest Antigravity CLI (`agy`):
+
+* **No direct API calls or OAuth extraction:** `cx-bridge` has zero network API
+  clients and zero runtime dependencies. It never contacts Antigravity backend
+  APIs directly, never reads, extracts, forwards, or proxies OAuth tokens or
+  keychain credentials, never modifies or bypasses the Antigravity runtime, and
+  never pools or shares individual entitlements.
+* **Official supported interfaces only:** Every Antigravity run invokes the
+  user's own unmodified, locally authenticated `agy` binary through interfaces
+  explicitly permitted by Google:
+  * **Headless print mode (`agy -p`):** Launches `agy -p=<prompt> --output-format stream-json --disable-slash-commands --add-dir <cwd> --mode plan|accept-edits --sandbox`
+    (with `--input-format text` stdin fallback only when a prompt exceeds safe
+    cross-OS `argv` length limits).
+  * **Agent Client Protocol (`agy acp`):** Supported natively via `kind: "acp"`.
+  * **Standard extensions & tools:** Stdio MCP (`cx-bridge mcp --identity agy`)
+    and optional official Antigravity IDE CLI chat (`chat_command`).
+* **Explicit user-scoped permissions:** Defaults to read-only `--mode plan --sandbox`,
+  never passes `--dangerously-skip-permissions`, and relies solely on each
+  user's own existing sign-in for authorized tasks.
 
 ## Configure different setups
 
@@ -86,7 +109,7 @@ an automatically discovered configuration in an untrusted project.
 Targets are names (`kind` is `"codex"`, `"claude"`, `"agy"` / `"antigravity"`,
 `"acp"` for Agent Client Protocol servers, or `"generic"` / `"framework"` /
 `"custom"` for Python frameworks and declarative CLIs), so you can define
-multiple profiles such as `codex-work`, `claude-review`, `agy-argon`,
+multiple profiles such as `codex-work`, `claude-review`, `agy-pro`,
 `opencode`, or `langgraph`. Remove any target you do not have installed. See
 [docs/connectors.md](docs/connectors.md) for **LangGraph, CrewAI, AutoGen,
 PydanticAI, ACP (`opencode acp`, `goose acp`), Gemini CLI, and custom CLI**
@@ -94,7 +117,7 @@ connectors (`BridgeConnector` + `serve_framework_target`).
 
 Optional target properties:
 
-* `model` / `effort`: defaults overridden per run with `-m` and `-e`.
+* `model` / `effort` / `agent`: defaults overridden per run with `-m`, `-e`, and `--agent`.
 * `path_style`: `"native"` (default), `"windows"` (translates WSL `/mnt/<drive>`
   paths via `wslpath -w` and rejects `\\wsl.localhost` UNC workspaces without
   silent mirroring), or `"wsl"` (when running on Windows against a WSL binary
@@ -126,24 +149,25 @@ Named workspaces can map a logical project to a shared path or per-target paths:
 }
 ```
 
-See [setup examples](docs/setups.md) for cross-OS WSL/Windows, Claude Code live
-hooks, and stdio MCP setups.
+See [setup examples](docs/setups.md) for driving with Antigravity as the
+orchestrator, cross-OS WSL/Windows configs, live hooks, and stdio MCP setups.
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `run [--to TARGET] [-C DIR] [-w] [-m MODEL] [-e EFFORT] [-n NAME] PROMPT` | Run a task, defaulting to read-only |
+| `run [--to TARGET] [-C DIR] [-w] [-m MODEL] [-e EFFORT] [--agent NAME] [-n NAME] PROMPT` | Run a task, defaulting to read-only |
 | `review [--to TARGET] [-C DIR] [--base REF] [FOCUS]` | Request a correctness review |
 | `resume JOB_ID PROMPT` | Continue the same provider session and workspace |
 | `handoff JOB_ID --to TARGET PROMPT` | Give another target a successful job's result as reference context |
 | `say [--to TARGET] [--from SENDER] [-C DIR] [--wake] [THREAD] MESSAGE` | Send an inline message to Codex, Claude, or Antigravity |
 | `dispatch [--to TARGET] [--from SENDER] [--wake] [--no-wait] THREAD JOB.md` | Dispatch a scoped job file and await a unique `DONE.<uuid>.txt` receipt |
 | `inbox [list\|ack] [--to TARGET] [--claim] [--all] [--json]` | Inspect, atomically claim, or acknowledge inline inbox messages |
-| `hook claude [--to TARGET]` | Inject pending inline messages into live interactive Claude Code sessions |
+| `hook agy\|claude\|gemini\|generic [--to TARGET]` | Inject pending inline messages into live interactive Antigravity, Claude Code, Gemini, or custom sessions |
 | `mcp [--allow-write] [--identity NAME]` | Serve typed `cx-bridge` tools over stdio JSON-RPC 2.0 (MCP) |
 | `threads [QUERY] [--to TARGET] [--all] [--json]` | List known sessions/threads across Codex, Claude, and Antigravity |
 | `board [--group NAME] [--job ID] [--follow]` | Inspect jobs, peer messages, dispatch receipts, and observed file reads |
+| `panel [-C DIR] [--port PORT]` | Open the loopback local control panel (Activity & Connectors) |
 | `jobs` / `show JOB_ID` | Inspect recent jobs or structured status |
 | `result JOB_ID` / `events JOB_ID --tail 25` | Read the saved result or recent raw provider events |
 | `targets` / `workspaces` | List configured target summaries or workspace mappings |
@@ -159,17 +183,22 @@ Use the same CX Bridge config as your workers. The **Activity** tab follows jobs
 plans, current tools, observed file reads, peer messages, and dispatch status.
 Turn on task briefs or message bodies when you need to see their contents.
 
-**Connectors** checks the configured Codex and Claude Code profiles in the
-selected workspace. Existing connections appear as ready. For missing access,
-the panel shows the command or in-client step and where to use it. Run that
-step in the corresponding profile and scan again. CX Bridge uses each client's
-existing authentication and keeps Claude-hosted connections in Claude.
+**Connectors** checks the configured Codex, Claude Code, and Antigravity (`agy`)
+profiles in the selected workspace. Existing connections appear as ready. For
+missing or disabled access, the panel shows the exact command (`codex mcp add`,
+`claude mcp add`, `agy mcp add` / `agy mcp enable`) or in-client step (`/apps`
+or `/mcp`) and where to use it. Run that step in the corresponding profile and
+scan again. CX Bridge uses each client's existing authentication and keeps
+Claude-hosted connections in Claude.
 
-To install a shared agent, choose a JSON file like this one, select a client,
-and click **Install agent** once its connections are ready. The panel shows the
-agent's instructions for review and rechecks its connections before writing a
-native project agent file. Start a new client session in that workspace to
-use it. An existing agent with the same name is preserved.
+To install a shared agent, choose a JSON file like this one, select a client
+(Codex, Claude Code, or Antigravity), and click **Install agent** once its
+connections are ready. The panel shows the agent's instructions for review and
+rechecks its connections before writing a native project agent file
+(`.codex/agents/<name>.toml`, `.claude/agents/<name>.md`, or
+`.agents/agents/<name>/agent.md`). Start a new client session in that workspace
+to use it (or pass `--agent <name>` on Antigravity/Claude runs). An existing
+agent with the same name is preserved.
 
 ```json
 {
@@ -195,15 +224,16 @@ bridge config as the workers so the board reads their job and inbox records.
 
 ```sh
 cx-bridge board --follow
-cx-bridge board --group terra-pilot --follow --show-tasks --show-messages
+cx-bridge board --group auth-audit --follow --show-tasks --show-messages
 cx-bridge board --job JOB_ID --json
 ```
 
-Pass `--group terra-pilot` to related `run`, `say`, and `dispatch` calls.
+Pass `--group auth-audit` to related `run`, `say`, and `dispatch` calls.
 `resume` and `handoff` inherit the original job's group unless overridden.
 Use `-n` to give a job a readable assignment name. The board prioritizes
 running jobs, shows model and session when known, and displays live Codex
-checklists and supported tool activity when present. Dispatch messages show
+(`todo_list`) and Antigravity (`update_steps`) checklists and supported tool
+activity when present. Dispatch messages show
 the job file and whether a receipt appeared. Use `--show-tasks` for a short
 preview of each job brief. Message bodies are opt-in with
 `--show-messages`. The board never claims or acknowledges an inbox message.
@@ -223,7 +253,7 @@ A delivered inbox message was claimed. An acknowledged message has status
 `acked`. IDs are stable across snapshots.
 
 File reads are derived from existing job event logs. Claude Code `Read`,
-Antigravity `view_file`, and ACP read calls with file locations are shown
+Antigravity `read_file` / `view_file`, and ACP read calls with file locations are shown
 when the provider reports a successful completion. For Codex, the board
 labels simple successful commands such as `cat README.md` and
 `Get-Content -LiteralPath 'README.md' -Raw` as inferred reads. Generic JSONL
@@ -250,14 +280,24 @@ network listeners or shell string interpolation:
    * **Direct inbox / MCP:** Any Claude session can also call `cx-bridge inbox --to claude --claim`
      or MCP `bridge_inbox`.
 2. **To Antigravity (from Claude or Codex):**
+   * **Live interactive Antigravity CLI / App / IDE (`hook agy`):** Wire
+     `cx-bridge hook agy` into `SessionStart`, `PreInvocation`, and `Stop` in
+     `~/.gemini/config/hooks.json` (or `.agents/hooks.json`; see
+     [docs/setups.md](docs/setups.md)). Unread inbox messages for that
+     conversation or workspace are claimed atomically once and injected via
+     `injectSteps` (`systemMessage`), or wake an idle-bound session once on
+     `Stop` (`{"decision": "continue", ...}` with `continuationActive` loop
+     fencing). Headless `cx-bridge run --to agy` workers set
+     `CX_BRIDGE_HEADLESS=1` so sub-runs never steal interactive inbox items.
    * **Live IDE window (`ide`):** With `chat_command` configured,
      `cx-bridge say --to agy --from claude ide "message"` streams the message
      over `stdin` to the active Antigravity IDE chat (`ask` mode by default;
      `-w` selects `agent` mode), and `dispatch --to agy ide JOB.md` dispatches a
      scoped job awaiting a unique `DONE.<uuid>.txt` receipt.
-   * **Headless conversation (`--wake`) or inbox:** Resume any `--conversation`
-     UUID synchronously via `agy --input-format text --output-format stream-json`,
-     or queue into the durable inbox for `cx-bridge inbox` / MCP `bridge_inbox`.
+   * **Headless conversation (`--wake`) or inbox:** Discover saved
+     conversations with `cx-bridge threads --to agy`, resume any
+     `--conversation` UUID synchronously via `agy -p`, or queue into the
+     durable inbox for `cx-bridge inbox` / MCP `bridge_inbox`.
 3. **To Codex (from Claude or Antigravity):**
    * Queues directly via `codex queue [--resume if --wake] --thread THREAD --message ...`
      (with optional `--inbox-only` durable inbox delivery) and records an audit
@@ -272,10 +312,11 @@ authorization.
 
 * **Codex:** `read-only` sandbox by default; `-w` chooses `workspace-write`,
   with `-a never` noninteractive approval denial.
-* **Antigravity (`agy`):** `--mode plan --sandbox` by default (read-only
-  research/planning); `-w` chooses `--mode accept-edits --sandbox` (auto-approve
-  file edits while refusing unapproved commands in headless mode). Any
-  `denied_actions` or non-`SUCCESS` status marks the job `failed`.
+* **Antigravity (`agy`):** Uses official `agy -p` headless print mode with
+  `--mode plan --sandbox` by default (read-only research/planning); `-w`
+  chooses `--mode accept-edits --sandbox` (auto-approve file edits while
+  refusing unapproved commands). Never passes `--dangerously-skip-permissions`.
+  Any `denied_actions` or non-`SUCCESS` status marks the job `failed`.
 * **Claude Code:** Receives only `Read,Grep,Glob` by default (`Edit,Write` added
   with `-w`), `--permission-mode dontAsk`, empty MCP config, and hooks disabled
   so headless tasks never inherit shell tools or steal interactive inbox items.
