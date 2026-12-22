@@ -16,7 +16,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from .connector_setup import get_models
-from .inbox import BridgeError
+from .inbox import BridgeError, retry_sharing
 
 MAX_TEXT = 96 * 1024
 INTERVALS = (0, 3600, 86400, 604800)
@@ -70,7 +70,7 @@ def safe_path(base, relative):
 def read_text(file):
     if file.stat().st_size > MAX_TEXT:
         raise BridgeError("This text file is too large to preview")
-    return file.read_text(encoding="utf-8")
+    return retry_sharing(lambda: file.read_text(encoding="utf-8"))
 
 
 def write_text(file, content):
@@ -80,7 +80,7 @@ def write_text(file, content):
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(content)
-        temporary.replace(file)
+        retry_sharing(lambda: temporary.replace(file))
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -376,7 +376,7 @@ class AgentLibrary:
         result = safe_path(private, "RESULT.md")
         run["result"] = ""
         if result.is_file():
-            with result.open("rb") as stream:
+            with retry_sharing(lambda: result.open("rb")) as stream:
                 preview = stream.read(MAX_TEXT + 1)
             run["result"] = preview[:MAX_TEXT].decode("utf-8", errors="replace")
             run["result_truncated"] = len(preview) > MAX_TEXT
