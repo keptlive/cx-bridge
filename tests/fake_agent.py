@@ -90,6 +90,20 @@ if "TIMEOUT" in prompt:
         print(json.dumps({"type": "system", "session_id": "timeout-session"}), flush=True)
     print('{"type":', flush=True)
     time.sleep(60)
+for line in prompt.splitlines():
+    # Edits and pauses, so tests can overlap two jobs in one workspace.
+    if line.startswith("WRITE "):
+        name, content = line[6:].split("=", 1)
+        Path(name).parent.mkdir(parents=True, exist_ok=True)
+        Path(name).write_text(content + "\n", encoding="utf-8")
+    elif line.startswith("DELETE "):
+        Path(line[7:]).unlink()
+    elif line.startswith("WAITFOR "):
+        deadline = time.monotonic() + 20
+        while not Path(line[8:]).exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+    elif line == "LIST":
+        prompt += "\nFILES " + " ".join(sorted(p.as_posix() for p in Path(".").rglob("*") if p.is_file() and ".git/" not in p.as_posix()))
 if "INVALID_JSON" in prompt:
     print("not json")
     raise SystemExit(0)

@@ -20,6 +20,8 @@ takes a local CSS file and a data-only manifest, without application code edits.
 cx-bridge run --to codex -C ./project "Explain how authentication works"
 cx-bridge run --to claude -C ./project "Review the authentication flow"
 cx-bridge run --to agy -C ./project "Audit edge cases in session handling"
+cx-bridge run -w --copy -C ./project "Fix the date parser"
+cx-bridge cancel JOB_ID
 cx-bridge resume JOB_ID "Check the edge case we just discussed"
 cx-bridge handoff JOB_ID --to agy "Cross-check this answer for mistakes"
 
@@ -59,7 +61,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 To verify the installed console entry point from a clean environment, build a
 wheel with `python -m pip wheel --no-deps --wheel-dir dist .`, then run
-`python tests/package_smoke.py dist/cx_agent_bridge-0.5.1-py3-none-any.whl`.
+`python tests/package_smoke.py dist/cx_agent_bridge-0.6.0-py3-none-any.whl`.
 The smoke test uses deterministic fixtures, so it consumes no model usage.
 
 ## Google Antigravity Compliance
@@ -119,12 +121,14 @@ Optional target properties:
 
 * `model` / `effort` / `agent`: defaults overridden per run with `-m`, `-e`, and `--agent`.
 * `path_style`: `"native"` (default), `"windows"` (translates WSL `/mnt/<drive>`
-  paths via `wslpath -w` and rejects `\\wsl.localhost` UNC workspaces without
-  silent mirroring), or `"wsl"` (when running on Windows against a WSL binary
+  paths via `wslpath -w` and rejects `\\wsl.localhost` UNC workspaces unless
+  `copy_dir` is set), or `"wsl"` (when running on Windows against a WSL binary
   such as Linux `claude`, translating `C:\...` and `\\wsl.localhost\...` paths
   and launching via `wsl.exe [-d wsl_distro] --cd ... --exec` with no shell).
 * `wsl_distro`: optional WSL distribution name (e.g. `"Ubuntu"`) when
   `path_style` is `"wsl"`.
+* `copy_dir`: folder for private copies of workspaces the target cannot open,
+  such as a Linux folder for a Windows CLI. See [Private copies](#private-copies).
 * `bin_dir`: optional parent directory (such as `.../OpenAI/Codex/bin`) to
   automatically select the newest `<hash>/codex.exe` across app updates. Even
   without `bin_dir`, rotated `<hex-hash>/codex.exe` paths automatically fall
@@ -156,12 +160,14 @@ orchestrator, cross-OS WSL/Windows configs, live hooks, and stdio MCP setups.
 
 | Command | Purpose |
 | --- | --- |
-| `run [--to TARGET] [-C DIR] [-w] [-m MODEL] [-e EFFORT] [--agent NAME] [-n NAME] PROMPT` | Run a task, defaulting to read-only |
-| `review [--to TARGET] [-C DIR] [--base REF] [FOCUS]` | Request a correctness review |
+| `run [--to TARGET] [-C DIR] [-w] [--copy] [-m MODEL] [-e EFFORT] [--agent NAME] [-n NAME] PROMPT` | Run a task, defaulting to read-only |
+| `review [--to TARGET] [-C DIR] [--copy] [--base REF] [FOCUS]` | Request a correctness review |
 | `resume JOB_ID PROMPT` | Continue the same provider session and workspace |
+| `cancel JOB_ID` | Stop a job and its provider, also when its bridge process was killed |
+| `clean [--older-than DAYS] [--dry-run]` | Delete private copies of jobs that ended more than 14 days ago; diffs and results stay |
 | `handoff JOB_ID --to TARGET PROMPT` | Give another target a successful job's result as reference context |
 | `say [--to TARGET] [--from SENDER] [-C DIR] [--wake] [THREAD] MESSAGE` | Send an inline message to Codex, Claude, or Antigravity |
-| `dispatch [--to TARGET] [--from SENDER] [--wake] [--no-wait] THREAD JOB.md` | Dispatch a scoped job file and await a unique `DONE.<uuid>.txt` receipt |
+| `dispatch [--to TARGET] [--from SENDER] [--wake] [--no-wait] [--receipt NAME] [--note TEXT] THREAD JOB.md` | Dispatch a scoped job file and await a receipt, by default a unique `DONE.<uuid>.txt` |
 | `inbox [list\|ack] [--to TARGET] [--claim] [--all] [--json]` | Inspect, atomically claim, or acknowledge inline inbox messages |
 | `hook agy\|claude\|gemini\|generic [--to TARGET]` | Inject pending inline messages into live interactive Antigravity, Claude Code, Gemini, or custom sessions |
 | `mcp [--allow-write] [--identity NAME]` | Serve typed `cx-bridge` tools over stdio JSON-RPC 2.0 (MCP) |
@@ -175,6 +181,23 @@ orchestrator, cross-OS WSL/Windows configs, live hooks, and stdio MCP setups.
 
 Use `-` as `PROMPT` or `MESSAGE` to read stdin. `--json` emits structured JSON
 on stdout while keeping diagnostics on stderr.
+
+## Private copies
+
+`--copy` runs the job in its own copy of the workspace. A target with `copy_dir`
+does this by itself when it cannot open the workspace. Jobs never share a copy.
+
+* The copy has tracked and untracked files. It leaves out git-ignored files,
+  history, remotes, files over 20 MB, links that leave the workspace, and files
+  that look like credentials by name (`.env`, `*.pem`, `id_rsa`) or content
+  (private keys, common token formats). The check is a filter, not a guarantee.
+* Edits come back as `changes.diff` in the job folder, with the command that
+  applies it. Nothing is applied automatically. `resume` continues in the same
+  copy and also writes `changes-total.diff` for all turns.
+* Read-only copies are deleted when the job ends. `clean` deletes the others.
+
+Without `--copy`, a second write job in the same folder, or in one above or below
+it, is refused until the first ends.
 
 ## Local control panel
 
@@ -248,8 +271,9 @@ and `files_read`. Each read has `path`, `tool`, and `evidence`
 indicates whether the log was available, partial, missing, or too large.
 A message includes its ID, sender, target, thread, delivery method, status,
 and timestamps. Dispatches also include their task and receipt paths and
-`receipt_ready`. A delivered live message was accepted by its transport.
-A delivered inbox message was claimed. An acknowledged message has status
+`receipt_ready`. A queued message was accepted by a chat queue and may not have
+been read yet.
+A delivered inbox message was shown to its reader. An acknowledged message has status
 `acked`. IDs are stable across snapshots.
 
 File reads are derived from existing job event logs. Claude Code `Read`,
@@ -271,7 +295,7 @@ network listeners or shell string interpolation:
      `UserPromptSubmit`, `PostToolUse`, and `Stop` in `~/.claude/settings.json`
      (see [docs/setups.md](docs/setups.md)). Messages queued via
      `cx-bridge say --to claude --from codex ...` or MCP `bridge_say` are
-     atomically claimed once in FIFO order and injected inline via
+     claimed in FIFO order and injected inline via
      `additionalContext` (or wake an idle-bound session once on `Stop`, with
      `stop_hook_active` loop protection so agents cannot enter unattended
      ping-pong loops).
@@ -329,7 +353,14 @@ authorization.
 Every `run`, `review`, `resume`, and `handoff` creates a private `0700` job
 directory containing `job.json`, `prompt.txt`, `events.jsonl`, `result.md`, and
 `runner.log` (never echoed automatically). Durable inline messages live in
-`<jobs_dir>/inbox/` with `0600` atomic writes and lock files under `.locks/`.
+`<jobs_dir>/inbox/` with `0600` atomic writes. Locks under `.locks/` belong to
+the process that holds them and are released if it dies.
+
+If the bridge process of a job is killed, the job reads `orphaned` while its
+provider is still working and `interrupted` once that has ended. `cancel` stops an
+orphaned provider. Both keep the session, so the job can be resumed. A message is
+marked delivered after it has been written out; if the reader dies first, it
+returns to the inbox after a minute.
 
 `doctor` performs `--version` and `--help` capability checks only—never model
 inference. The opt-in live checker `python tests/live_smoke.py --live --directory PATH`

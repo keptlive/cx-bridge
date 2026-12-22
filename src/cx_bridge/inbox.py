@@ -16,6 +16,10 @@ class BridgeError(Exception):
 
 MAX_MESSAGE_BYTES = 64 * 1024
 MAX_HOOK_INPUT_BYTES = 1024 * 1024
+# A claimed message returns to the inbox if its claimer dies before showing it.
+CLAIM_SECONDS = 60
+# Claude Code moves longer hook output out of the conversation and into a file.
+MAX_HOOK_CONTEXT_CHARS = 9000
 
 ALLOWED_KINDS = ("codex", "claude", "agy", "acp", "generic")
 
@@ -47,26 +51,15 @@ def atomic_write_json(path, value):
 
 @contextmanager
 def inbox_lock(root, timeout=5.0):
-    locks = Path(root) / ".locks"
-    locks.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = locks / "inbox.lock"
-    deadline = time.monotonic() + max(0.05, float(timeout))
-    fd = None
-    while True:
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            break
-        except FileExistsError as exc:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise BridgeError(f"Inbox is locked by another process. If stale, inspect {path}") from exc
-            time.sleep(min(0.02, remaining))
+    from .procs import FileLock
+
+    lock = FileLock(Path(root) / ".locks" / "inbox.flock")
+    if not lock.acquire(max(0.05, float(timeout))):
+        raise BridgeError("Inbox is busy: another process has held it too long. Try again")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(str(os.getpid()))
         yield
     finally:
-        path.unlink(missing_ok=True)
+        lock.release()
 
 
 def validate_identifier(value, label, max_len=64):
@@ -140,7 +133,7 @@ def enqueue_message(
         validate_identifier(sender, "sender")
     if group is not None:
         validate_identifier(group, "group")
-    if status not in ("pending", "delivered", "acked", "sending"):
+    if status not in ("pending", "delivered", "queued", "acked", "sending"):
         raise BridgeError(f"Invalid message status: {status}")
     resolved_cwd = normalize_cwd(cwd) if cwd is not None else None
     now = datetime.now(timezone.utc)
@@ -171,9 +164,13 @@ def enqueue_message(
 
 
 @contextmanager
-def track_delivery(root, record):
-    """Update the audit record when a live transport accepts or fails a message."""
-    delivery = {"status": "delivered"}
+def track_delivery(root, record, accepted="delivered"):
+    """Update the audit record when a live transport accepts or fails a message.
+
+    Use accepted="queued" for transports that only store the message: the other
+    side may not read it until its chat is opened.
+    """
+    delivery = {"status": accepted}
     try:
         yield delivery
     except BaseException:
@@ -344,14 +341,16 @@ def list_messages(
     enforce_msg_cwd=False,
     group=None,
     threads=None,
+    max_chars=None,
 ):
+    """Read messages. With claim=True, reserve them; call confirm_delivery once they have been shown."""
     messages_dir = Path(root) / "inbox" / "messages"
     if not messages_dir.is_dir():
         return []
 
     def _scan_and_claim():
         files = sorted(messages_dir.glob("*.json"))
-        matched = []
+        matched, size = [], 0
         for file in files:
             try:
                 msg = _read_message_file(file)
@@ -363,6 +362,8 @@ def list_messages(
                 continue
             if not include_all and msg.get("status") != "pending":
                 continue
+            if claim and _reserved(msg):
+                continue
             if not _matches_message(
                 msg,
                 target=target,
@@ -373,17 +374,19 @@ def list_messages(
                 enforce_msg_cwd=enforce_msg_cwd,
             ):
                 continue
+            if claim and max_chars is not None:
+                size += len(format_provenance(msg)) + 2
+                if matched and size > max_chars:
+                    break
             matched.append((file, msg))
             if claim and len(matched) >= limit:
                 break
         if not claim and len(matched) > limit:
             matched = matched[-limit:]
         if claim and matched:
-            now = datetime.now(timezone.utc).isoformat()
+            claim_id = uuid.uuid4().hex
             for file, msg in matched:
-                msg["status"] = "delivered"
-                msg["delivered_at"] = now
-                msg["delivered_to"] = claimed_by or "claimed"
+                msg["claim"] = {"id": claim_id, "by": claimed_by or "claimed", "until": time.time() + CLAIM_SECONDS}
                 atomic_write_json(file, msg)
         return [msg for _, msg in matched]
 
@@ -391,6 +394,54 @@ def list_messages(
         with inbox_lock(root):
             return _scan_and_claim()
     return _scan_and_claim()
+
+
+def _reserved(msg):
+    claim = msg.get("claim")
+    until = claim.get("until") if isinstance(claim, dict) else None
+    # A clock that moved back must not hide a message for longer than one claim.
+    return type(until) in (int, float) and 0 < until - time.time() <= CLAIM_SECONDS
+
+
+def _settle_claims(root, messages, apply):
+    with inbox_lock(root):
+        for msg in messages:
+            file = inbox_dir(root) / "messages" / (msg["id"] + ".json")
+            try:
+                current = _read_message_file(file)
+            except (OSError, ValueError, TypeError):
+                continue
+            # Another reader may have taken it over after this claim ran out.
+            if current["status"] == "pending" and (current.get("claim") or {}).get("id") == msg["claim"]["id"]:
+                apply(current)
+                current.pop("claim")
+                atomic_write_json(file, current)
+                msg.clear()
+                msg.update(current)
+
+
+def as_shown(msg):
+    """A message as its reader sees it: whoever reads this text has received it."""
+    shown = {key: value for key, value in msg.items() if key != "claim"}
+    if "claim" in msg:
+        shown["status"] = "delivered"
+    return {**shown, "framed": format_provenance(msg)}
+
+
+def confirm_delivery(root, messages):
+    """Mark claimed messages delivered, after the reader has actually been given them."""
+    def delivered(current):
+        current.update(status="delivered", delivered_at=datetime.now(timezone.utc).isoformat(),
+                       delivered_to=current["claim"]["by"])
+
+    if messages:
+        _settle_claims(root, messages, delivered)
+
+
+def release_claims(root, messages):
+    """Put claimed messages back at once when they could not be shown."""
+    if messages:
+        _settle_claims(root, messages, lambda current: None)
 
 
 def ack_message(root, query):
@@ -407,7 +458,11 @@ def ack_message(root, query):
         return msg
 
 
-def handle_hook(root, *, provider, target, target_kind=None, raw_stdin=b"", allow_stop_chain=False):
+def handle_hook(root, *, provider, target, target_kind=None, raw_stdin=b"", allow_stop_chain=False, claims=None):
+    """Build a hook's reply. Claimed messages are added to `claims`; confirm them after the reply is written.
+
+    Without a `claims` list the caller is taken to have shown them.
+    """
     if len(raw_stdin) > MAX_HOOK_INPUT_BYTES:
         return None
     if provider == "antigravity":
@@ -477,7 +532,12 @@ def handle_hook(root, *, provider, target, target_kind=None, raw_stdin=b"", allo
         claimed_by=session_id if isinstance(session_id, str) and session_id else f"{provider}-hook",
         limit=10,
         enforce_msg_cwd=True,
+        max_chars=MAX_HOOK_CONTEXT_CHARS,
     )
+    if claims is None:
+        confirm_delivery(root, claimed)
+    else:
+        claims.extend(claimed)
     if not claimed:
         return {} if provider == "agy" else None
     context_text = "\n\n".join(format_provenance(m) for m in claimed)
@@ -495,6 +555,6 @@ def handle_hook(root, *, provider, target, target_kind=None, raw_stdin=b"", allo
         return {"hookSpecificOutput": {"additionalContext": context_text}}
     return {
         "count": len(claimed),
-        "messages": [{**m, "framed": format_provenance(m)} for m in claimed],
+        "messages": [as_shown(m) for m in claimed],
         "context": context_text,
     }

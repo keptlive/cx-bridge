@@ -124,7 +124,7 @@ class Panel:
         job = self.cli.find_job(self.root, first("job")) if first("job") else None
         with self.activity_lock:
             return board(
-                self.root, self.cli.read_record, job_file=job, target=first("target"),
+                self.root, self.cli.refresh_record, job_file=job, target=first("target"),
                 group=first("group"), limit=50, show_tasks=first("briefs") == "1",
                 show_messages=first("messages") == "1", cache=self.activity_cache,
             )

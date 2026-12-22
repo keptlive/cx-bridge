@@ -364,7 +364,7 @@ class BridgeTests(BridgeTestCase):
     def test_windows_codex_rejects_linux_unc_workspace_without_mirroring(self):
         target = {"kind": "codex", "command": ["codex.exe"], "path_style": "windows"}
         with patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "\\\\wsl.localhost\\Ubuntu\\home\\project\n")):
-            with self.assertRaisesRegex(cli.BridgeError, "No automatic mirror"):
+            with self.assertRaisesRegex(cli.BridgeError, "copy_dir"):
                 cli.native_path(Path("/home/project"), target)
         with patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "C:\\project with spaces\n")):
             self.assertEqual(cli.native_path(Path("/mnt/c/project with spaces"), target), "C:\\project with spaces")
@@ -557,7 +557,7 @@ class BridgeTests(BridgeTestCase):
             env = cli.provider_env(wsl_target)
             self.assertIn("BRIDGE_FIXTURE_VALUE/u", env["WSLENV"])
             win_agy = {"kind": "agy", "command": ["agy.exe"], "path_style": "windows"}
-            with self.assertRaisesRegex(cli.BridgeError, "No automatic mirror"):
+            with self.assertRaisesRegex(cli.BridgeError, "copy_dir"):
                 cli.native_path(r"\\wsl.localhost\Ubuntu\home\matt\repo", win_agy)
 
     def test_codex_bin_dir_and_rotated_hash_executable_resolution(self):

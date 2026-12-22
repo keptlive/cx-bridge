@@ -7,7 +7,7 @@ const labels = {
   sign_in: "Sign-in needed", approval: "Approval needed", missing: "Setup needed",
   unavailable: "Unavailable", unverified: "Unverified", connected: "Connected",
   disabled: "Disabled", running: "Running", succeeded: "Succeeded", failed: "Failed",
-  timed_out: "Timed out", interrupted: "Interrupted", pending: "Pending",
+  timed_out: "Timed out", interrupted: "Interrupted", cancelled: "Cancelled", orphaned: "Runner lost", pending: "Pending",
   delivered: "Delivered", acked: "Acknowledged", acknowledged: "Acknowledged",
   ready: "Ready", queued: "Queued", scheduled: "Scheduled",
 };

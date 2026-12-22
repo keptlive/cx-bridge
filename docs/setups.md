@@ -22,7 +22,7 @@ every placeholder with your actual paths.
 
 The bridge converts `/mnt/<drive>/...` workspace and dispatch paths with
 `wslpath -w`. A Linux-only workspace would become a `\\wsl.localhost` UNC path,
-which Windows targets reject with an explanation rather than silently mirroring
+which Windows targets reject unless `copy_dir` is set, instead of silently mirroring
 files. Use a shared `/mnt/<drive>/...` directory, a native WSL provider, or an
 explicitly managed `workspaces` mapping.
 

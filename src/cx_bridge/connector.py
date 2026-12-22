@@ -19,6 +19,7 @@ from .inbox import (
     BridgeError,
     ack_message,
     format_provenance,
+    confirm_delivery,
     list_messages,
     validate_identifier,
 )
@@ -207,7 +208,7 @@ def serve_framework_target(
     return 1 if failed else 0
 
 
-def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory, timeout, terminate_fn, env=None):
+def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory, timeout, terminate_fn, env=None, on_start=None):
     """Drive an Agent Client Protocol (ACP) agent over stdio JSON-RPC 2.0."""
     deadline = time.monotonic() + timeout
     written_bytes = 0
@@ -222,6 +223,8 @@ def invoke_acp(command, cwd, native_cwd, prompt, mode, model, session, directory
             stderr=log,
             **kwargs,
         )
+        if on_start is not None:
+            on_start(process)
         line_queue = queue.Queue()
 
         def _reader():
@@ -486,7 +489,7 @@ class BridgeConnector:
         """Continue a saved cx-bridge job session on its original target."""
         cfg = self._cfg()
         root = self._cli.jobs_root(cfg)
-        parent = self._cli.read_record(self._cli.find_job(root, job))
+        parent = self._cli.refresh_record(self._cli.find_job(root, job))
         if parent["mode"] == "workspace-write" and not self.allow_write:
             raise BridgeError("BridgeConnector is read-only; initialize with allow_write=True to resume write jobs")
         ns = argparse.Namespace(
@@ -609,6 +612,8 @@ class BridgeConnector:
             claimed_by=self.identity,
             limit=limit,
         )
+        if claim:
+            confirm_delivery(self._cli.jobs_root(cfg), msgs)
         return [{**m, "framed": format_provenance(m)} for m in msgs]
 
     def ack(self, message_id: str) -> dict:

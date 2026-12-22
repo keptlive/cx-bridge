@@ -9,7 +9,8 @@
       "bin_dir": "/mnt/c/Users/REPLACE_WITH_USERNAME/AppData/Local/OpenAI/Codex/bin",
       "command": ["codex.exe"],
       "path_style": "windows",
-      "home": "/mnt/c/Users/REPLACE_WITH_USERNAME/.codex"
+      "home": "/mnt/c/Users/REPLACE_WITH_USERNAME/.codex",
+      "copy_dir": "/mnt/c/Users/REPLACE_WITH_USERNAME/Documents/cx-bridge-copies"
     },
     "claude": {
       "kind": "claude",

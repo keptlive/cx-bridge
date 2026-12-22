@@ -114,14 +114,14 @@ class ReviewRegressions(BridgeTestCase):
             with self.subTest(method=method):
                 entered_a, entered_b, finished_a = threading.Event(), threading.Event(), threading.Event()
 
-                def invoke(command, cwd, prompt, directory, timeout, env=None):
+                def invoke(command, cwd, prompt, directory, timeout, env=None, on_start=None):
                     if "task-a" in prompt:
                         entered_a.set()
                         self.assertTrue(entered_b.wait(10))
                     else:
                         entered_b.set()
                         self.assertTrue(finished_a.wait(10))
-                    return real_invoke(command, cwd, prompt, directory, timeout, env=env)
+                    return real_invoke(command, cwd, prompt, directory, timeout, env=env, on_start=on_start)
 
                 def run(letter):
                     try:
