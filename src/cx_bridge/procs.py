@@ -137,25 +137,29 @@ def find_tagged(tag):
 
 
 def is_alive(identity):
-    """True while the recorded process, or children it left in its group, still exist."""
+    """True while the recorded process, or children it left behind, still exist."""
     if not isinstance(identity, dict) or type(identity.get("pid")) is not int or identity.get("platform") != sys.platform:
         return False
     current = _start_marker(identity["pid"])
     if current is not None and current == identity.get("start"):
         return True
     # The leader is gone and its number may have been reused. Only the tag proves a group is ours.
-    return identity["pid"] in _tagged_groups(identity.get("tag"))
+    return bool(_tagged_groups(identity.get("tag")))
 
 
 def kill_tree(identity):
     """Kill a recorded provider and its children; never a process that reused its PID."""
     if not is_alive(identity):
         return False
+    groups = _tagged_groups(identity.get("tag"))  # children may have started groups of their own
+    if _start_marker(identity["pid"]) == identity.get("start") is not None:
+        groups.add(identity["pid"])
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(identity["pid"]), "/T", "/F"], capture_output=True)
     else:
-        try:
-            os.killpg(identity["pid"], signal.SIGKILL)
-        except ProcessLookupError:
-            return False
+        for group in groups:
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
     return True

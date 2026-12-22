@@ -18,6 +18,7 @@ MAX_MESSAGE_BYTES = 64 * 1024
 MAX_HOOK_INPUT_BYTES = 1024 * 1024
 # A claimed message returns to the inbox if its claimer dies before showing it.
 CLAIM_SECONDS = 60
+CLOCK_STEP_SECONDS = 5  # small corrections of the system clock
 # Claude Code moves longer hook output out of the conversation and into a file. One message
 # above the limit is still passed on whole, by itself, rather than cut.
 MAX_HOOK_CONTEXT_CHARS = 9000
@@ -375,7 +376,7 @@ def list_messages(
                 continue
             if not include_all and msg.get("status") != "pending":
                 continue
-            if claim and _reserved(msg):
+            if claim and (msg["status"] != "pending" or _reserved(msg)):
                 continue
             if not _matches_message(
                 msg,
@@ -413,7 +414,7 @@ def _reserved(msg):
     claim = msg.get("claim")
     until = claim.get("until") if isinstance(claim, dict) else None
     # A clock that moved back must not hide a message for longer than one claim.
-    return type(until) in (int, float) and 0 < until - time.time() <= CLAIM_SECONDS
+    return type(until) in (int, float) and 0 < until - time.time() <= CLAIM_SECONDS + CLOCK_STEP_SECONDS
 
 
 def _settle_claims(root, messages, apply):
@@ -436,8 +437,8 @@ def _settle_claims(root, messages, apply):
 def as_shown(msg, claimed=False):
     """A message as its reader sees it: whoever reads the reply to a claim has received it."""
     shown = {key: value for key, value in msg.items() if key != "claim"}
-    if claimed:
-        shown["status"] = "delivered"
+    if claimed and msg.get("claim"):  # without a claim it is recorded already
+        shown.update(status="delivered", delivered_at=datetime.now(timezone.utc).isoformat(), delivered_to=msg["claim"]["by"])
     return {**shown, "framed": format_provenance(msg)}
 
 

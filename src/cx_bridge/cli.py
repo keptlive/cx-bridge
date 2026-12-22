@@ -773,6 +773,8 @@ def _finish_abandoned(file, job):
         _collect_changes(job, directory)
     except (BridgeError, OSError) as exc:
         job["changes_error"] = str(exc)
+    if job.get("copy") and job["mode"] == "read-only":
+        workcopy.remove(job["copy"])
     write_json(file, job)
 
 
@@ -799,14 +801,14 @@ def cancel_job(root, query, timeout=15.0):
     job = refresh_record(file)
     if job["status"] not in ACTIVE:
         raise BridgeError(f"Job {job['id']} is not running (status: {job['status']})")
+    if job.get("runner") and job["runner"].get("platform") != sys.platform:
+        raise BridgeError(f"This job runs on {job['runner'].get('platform')}; cancel it from there")
     (file.parent / CANCEL_FILE).touch()
     if not job.get("runner"):
         # Written before jobs recorded their processes; there is nothing that could be killed safely.
         job.update(status="cancelled", exit_code=130, error="cancelled", finished_at=datetime.now(timezone.utc).isoformat())
         write_json(file, job)
         return job
-    if job["runner"].get("platform") != sys.platform:
-        raise BridgeError(f"This job runs on {job['runner'].get('platform')}; cancel it from there")
     deadline = time.monotonic() + timeout
     while True:
         kill_tree(job.get("provider"))
@@ -1055,6 +1057,8 @@ def execute_job(args, cfg, explicit_session=None, *, allow_write=True, diagnosti
                     copy = None  # cleaned up since; start again from the workspace as it is now
             if copy is None:
                 folder = Path(target["copy_dir"]) / job_id if target.get("copy_dir") else directory / "copy"
+                if parent and not Path(parent["copy"]["folder"]).exists():
+                    folder = Path(parent["copy"]["folder"])  # some providers find a session by its folder
                 record["copy"] = {"folder": str(folder), "path": str(workcopy.copy_path(cwd, folder))}
                 copy = workcopy.create(cwd, folder, directory, getattr(args, "base", None), review=args.command == "review")
             record["copy"], run_cwd = copy, Path(copy["path"])
@@ -1210,17 +1214,22 @@ def clean_copies(cfg, days, dry_run=False):
     """Delete private copies of jobs that finished more than `days` ago. Diffs and results stay."""
     root, rows = jobs_root(cfg), []
     limit = time.time() - days * 86400
-    jobs = {}
-    for file in sorted(root.glob("*/*/job.json")):
-        try:
-            jobs[file] = refresh_record(file)
-        except BridgeError:
-            continue
-    recent = {
-        job["copy"]["path"] for file, job in jobs.items()
-        if job.get("copy") and (job["status"] in ACTIVE or file.stat().st_mtime >= limit)
-    }
-    for job in jobs.values():
+
+    def scan():
+        """All jobs, and the copies that an active or recent job uses."""
+        jobs, recent = [], set()
+        for file in sorted(root.glob("*/*/job.json")):
+            try:
+                job = refresh_record(file)
+            except BridgeError:
+                continue
+            jobs.append(job)
+            if job.get("copy") and (job["status"] in ACTIVE or file.stat().st_mtime >= limit):
+                recent.add(job["copy"]["path"])
+        return jobs, recent
+
+    jobs, recent = scan()
+    for job in jobs:
         copy = job.get("copy")
         # A resumed job shares its parent's copy; any recent turn keeps it.
         if not copy or copy["path"] in recent or not Path(copy["path"]).is_dir():
@@ -1228,7 +1237,8 @@ def clean_copies(cfg, days, dry_run=False):
         if not dry_run:
             try:
                 with tree_lock(root, copy["path"]):
-                    if not workcopy.remove(copy):
+                    # Look again: a job may have continued this copy, and ended, since the first scan.
+                    if copy["path"] in scan()[1] or not workcopy.remove(copy):
                         continue
             except BridgeError:
                 continue  # a job continued this copy in the meantime
@@ -1754,8 +1764,8 @@ def show_claimed(root, batches):
             text, claims = waiting[0]
             print(text)
             sys.stdout.flush()
+            waiting.pop(0)  # shown: if recording that fails, the claim runs out instead of ending at once
             confirm_delivery(root, claims)
-            waiting.pop(0)
     except BaseException:
         for _, claims in waiting:
             release_claims(root, claims)

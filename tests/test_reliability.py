@@ -184,6 +184,27 @@ class KilledJobTests(ReliabilityCase):
                 self.assertIsNotNone(procs._start_marker(child))
                 os.kill(child, signal.SIGKILL)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs /proc")
+    def test_child_in_its_own_process_group_keeps_the_job_orphaned_until_cancelled(self):
+        process, record = self.start_stuck_job()
+        env = {**os.environ, procs.TAG_VARIABLE: record["id"]}
+        stray = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env=env, start_new_session=True)
+        self.children.append(stray)
+        process.kill()
+        process.wait()
+        os.killpg(record["provider"]["pid"], signal.SIGKILL)
+        wait_until(lambda: procs._start_marker(record["provider"]["pid"]) is None)
+        self.assertEqual(json.loads(self.call("jobs", "--json")[1])[0]["status"], "orphaned")
+        self.assertEqual(self.call("cancel", record["id"])[0], 0)
+        self.assertEqual(stray.wait(10), -signal.SIGKILL)
+
+    def test_cancel_of_a_job_of_another_system_leaves_no_request(self):
+        process, record = self.start_stuck_job()
+        file = next(self.jobs.glob("*/*/job.json"))
+        cli.write_json(file, {**record, "runner": {**record["runner"], "platform": "other"}})
+        self.assertEqual(self.call("cancel", record["id"])[0], 1)
+        self.assertFalse((file.parent / cli.CANCEL_FILE).exists())
+
     def test_status_check_in_progress_does_not_let_a_second_writer_in(self):
         process, record = self.start_stuck_job()
         process.kill()
@@ -428,6 +449,92 @@ class CopyTests(ReliabilityCase):
         self.apply(record)
         self.assertEqual(((self.work / "a.txt").read_text(), (self.work / "server.pem").read_text()), ("two\n", "real"))
 
+    def test_diff_applies_to_crlf_files_that_git_normalizes(self):
+        (self.work / ".gitattributes").write_text("*.bat text eol=crlf\n")
+        (self.work / "run.bat").write_bytes(b"one\r\ntwo\r\n")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-qm", "bat")
+        record = self.job("WRITE x.txt=1")[0]
+        copy = record["copy"]
+        Path(copy["path"], "run.bat").write_bytes(b"one\r\nTWO\r\n")
+        record["changes"] = workcopy.collect(copy, record["turn_tree"], self.root)
+        self.apply(record)
+        self.assertEqual((self.work / "run.bat").read_bytes(), b"one\r\nTWO\r\n")
+
+    def test_review_diff_ignores_line_endings_and_modes_that_only_differ_on_disk(self):
+        (self.work / "tool.sh").write_bytes(b"#!/bin/sh\necho\n")
+        (self.work / "tool.sh").chmod(0o755)
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-qm", "tool")
+        git(self.work, "config", "core.autocrlf", "true")
+        (self.work / "tool.sh").write_bytes(b"#!/bin/sh\r\necho\r\n")
+        (self.work / "a.txt").write_bytes(b"changed\r\n")
+        with patch.object(workcopy, "_keeps_modes", return_value=False):
+            copy = workcopy.create(self.work, self.root / "c", self.root, review=True)
+        diff = Path(copy["path"], workcopy.REVIEW_DIFF).read_text()
+        self.assertIn("+changed", diff)
+        self.assertNotIn("tool.sh", diff)
+
+    def test_new_files_in_a_folder_named_like_build_output_are_in_the_diff(self):
+        (self.work / "src/target").mkdir(parents=True)
+        (self.work / "src/target/x86.py").write_text("1\n")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-qm", "target")
+        record = self.job("WRITE src/target/arm64.py=2\nWRITE node_modules/m/i.js=3")[0]
+        self.assertEqual([f["path"] for f in record["changes"]["files"]], ["src/target/arm64.py"])
+
+    @unittest.skipIf(os.name == "nt", "needs symlinks")
+    def test_files_below_a_withheld_path_count_as_recreated(self):
+        (self.root / "outside").mkdir()
+        os.symlink(self.root / "outside", self.work / "vendor")
+        record = self.job("WRITE vendor/helper.py=1")[0]
+        self.assertEqual(record["changes"]["files"], [])
+        self.assertEqual(record["changes"]["recreated"], ["vendor/helper.py"])
+        self.assertIsNone(record["changes"]["diff"])
+
+    def test_total_diff_is_never_empty(self):
+        (self.work / ".env").write_text("A=1\n")
+        first = self.job("WRITE a.txt=two")[0]
+        self.call("resume", first["id"], "WRITE a.txt=one\nWRITE .env=x")
+        second = next(r for r in self.records() if r["parent"])
+        self.assertIsNone(second["changes"]["total_diff"])
+
+    def test_key_inside_json_is_withheld(self):
+        key = "-----BEGIN PRIVATE " + "KEY-----\n" + "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj" * 2
+        (self.work / "gcp-prod.json").write_text(json.dumps({"private_key": key}))
+        record = self.job("LIST")[0]
+        self.assertIn({"path": "gcp-prod.json", "reason": "secret"}, record["copy"]["skipped"])
+
+    def test_clean_keeps_a_copy_that_was_resumed_while_it_ran(self):
+        record = self.job("WRITE a.txt=two")[0]
+        file = next(self.jobs.glob("*/*/job.json"))
+        os.utime(file, (time.time() - 30 * 86400,) * 2)
+        real = cli.tree_lock
+
+        def resumed_just_before(root, path, job_file=None):
+            os.utime(file)
+            return real(root, path, job_file)
+
+        with patch.object(cli, "tree_lock", resumed_just_before):
+            self.assertEqual(self.call("clean")[1], "")
+        self.assertTrue(Path(record["copy"]["path"]).exists())
+
+    def test_resumed_job_runs_in_the_same_folder_after_its_copy_was_removed(self):
+        self.assertEqual(self.call("run", "--copy", "-C", str(self.work), "LIST")[0], 0)
+        first = self.records()[0]
+        self.assertFalse(Path(first["copy"]["path"]).exists())
+        self.assertEqual(self.call("resume", first["id"], "LIST")[0], 0)
+        second = next(r for r in self.records() if r["parent"])
+        self.assertEqual(second["copy"]["path"], first["copy"]["path"])
+
+    def test_abandoned_read_only_job_leaves_no_copy(self):
+        process = self.spawn("run", "--copy", "-C", str(self.work), "TIMEOUT")
+        record = wait_until(lambda: next((r for r in self.records() if r["provider"]), None))
+        process.kill()
+        process.wait()
+        self.call("cancel", record["id"])
+        self.assertFalse(Path(record["copy"]["folder"]).exists())
+
     def test_two_records_of_one_copy_cannot_write_at_once(self):
         first, _, _ = self.job("WRITE a.txt=two")
         with cli.tree_lock(self.jobs.resolve(), first["copy"]["path"]):
@@ -510,6 +617,10 @@ class CopyTests(ReliabilityCase):
 class DeliveryTests(ReliabilityCase):
     def statuses(self):
         return [json.loads(f.read_text(encoding="utf-8"))["status"] for f in sorted((self.jobs / "inbox/messages").glob("*.json"))]
+
+    def post_one(self):
+        self.call("say", "--to", "claude", "--inbox-only", "*", "hello")
+        return next((self.jobs / "inbox/messages").glob("*.json"))
 
     def hook(self, stdout):
         payload = json.dumps({"session_id": "s", "cwd": str(self.work), "hook_event_name": "UserPromptSubmit"}).encode()
@@ -607,6 +718,31 @@ class DeliveryTests(ReliabilityCase):
         for number, out in enumerate((first, second, third)):
             self.assertIn(f"m{number} ", out.getvalue())
             self.assertLess(len(out.getvalue()), 10000)
+
+    def test_claim_with_all_leaves_finished_messages_alone(self):
+        message = self.post_one()
+        self.call("inbox", "--claim")
+        out = json.loads(self.call("inbox", "--claim", "--all", "--json")[1])
+        self.assertEqual(out, [])
+        self.assertNotIn("claim", json.loads(message.read_text()))
+
+    def test_shown_message_is_not_released_when_recording_fails(self):
+        message = self.post_one()
+        with patch.object(cli, "confirm_delivery", side_effect=cli.BridgeError("busy")):
+            self.call("inbox", "--claim")
+        self.assertIn("claim", json.loads(message.read_text()))
+
+    def test_claimed_json_says_when_and_to_whom(self):
+        self.post_one()
+        shown = json.loads(self.call("inbox", "--claim", "--json")[1])[0]
+        self.assertTrue(shown["delivered_at"] and shown["delivered_to"])
+
+    def test_small_clock_step_does_not_free_a_claim(self):
+        message = self.post_one()
+        inbox.list_messages(self.jobs, claim=True)
+        with patch.object(inbox.time, "time", return_value=time.time() - 2):
+            self.assertEqual(inbox.list_messages(self.jobs, claim=True), [])
+        self.assertTrue(message.exists())
 
     def test_queued_transport_is_not_reported_as_delivered(self):
         with patch.dict(os.environ, {"FAKE_QUEUE_FILE": str(self.root / "queued")}):

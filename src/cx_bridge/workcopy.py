@@ -22,6 +22,8 @@ NOISE = (
     ".git", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache",
     ".gradle", "dist", "build", "target",
 )
+# In a git workspace .gitignore decides about these: they can also be names of source folders.
+MAYBE_SOURCE = ("venv", "dist", "build", "target")
 SECRET_NAMES = (
     ".env", ".env.*", "*.env", ".envrc", "*.key", "*.pem", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx", "*.ppk",
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc", "_netrc", ".npmrc", ".pypirc", ".pgpass", ".htpasswd",
@@ -32,7 +34,7 @@ SECRET_NAMES = (
 SECRET_DIRS = (".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker")
 NOT_SECRET = ("*.example", "*.sample", "*.template", "*.dist", "*.pub")
 SECRET_CONTENT = re.compile(
-    rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----\s*(?:[A-Za-z-]+: [^\n]*\s+)*[A-Za-z0-9+/=]{40}"
+    rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:\s|\\[nr])*(?:[A-Za-z-]+: [^\n]*\s+)*[A-Za-z0-9+/=]{40}"
     rb"|\bgh[pousr]_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{60,}\b|\bAKIA[0-9A-Z]{16}\b"
     rb"|\bsk-(?:ant-|proj-|svcacct-)[A-Za-z0-9_-]{40,}|\bxox[abprs]-[0-9]{6,}-[A-Za-z0-9-]{20,}|\bsk_live_[A-Za-z0-9]{20,}"
     rb"|\bAIza[0-9A-Za-z_-]{35}\b"
@@ -214,6 +216,9 @@ def snapshot(copy, first=False):
     folders or under names that are otherwise ignored.
     """
     git_dir, work = Path(copy["git"]), Path(copy["path"])
+    if not first:
+        # A file deleted in one turn and created again in the next is still a known file.
+        _git(["read-tree", "--reset", "-i", copy["base_tree"]], git_dir=git_dir, work_tree=work, cwd=work)
     _git(["add", "-A", *(["-f"] if first else []), "--", ".", ":(exclude).git"], git_dir=git_dir, work_tree=work, cwd=work)
     return _git(["write-tree"], git_dir=git_dir, work_tree=work, cwd=work).stdout.decode().strip()
 
@@ -241,7 +246,8 @@ def create(source, folder, job_directory, base=None, review=False):
                        ("core.autocrlf", "false"), ("core.safecrlf", "false")):
         _git(["config", key, value], git_dir=git_dir)
     (git_dir / "info").mkdir(exist_ok=True)
-    (git_dir / "info" / "exclude").write_text("".join(f"{name}/\n" for name in NOISE) + "*.pyc\n", encoding="utf-8")
+    (git_dir / "info" / "exclude").write_text("".join(
+        f"{name}/\n" for name in NOISE if not (is_git and name in MAYBE_SOURCE)) + "*.pyc\n", encoding="utf-8")
     copy = {"folder": str(folder), "path": str(path), "git": str(git_dir), "skipped": skipped}
     copy["base_tree"] = snapshot(copy, first=True)
     if review and (path / ".git").is_dir():
@@ -255,13 +261,14 @@ def _write_review_diff(copy, base):
     if base:
         before, after, store = BASE_TAG, "HEAD", path / ".git"
     else:
-        # Untracked files belong in the review, so compare HEAD with the whole working copy.
-        store, after = Path(copy["git"]), copy["base_tree"]
-        head = _git(["rev-parse", "HEAD^{tree}"], git_dir=path / ".git", check=False)
-        before = head.stdout.decode().strip()
-        if head.returncode:
-            return
-        _git(["fetch", "-q", str(path / ".git"), "refs/heads/main"], git_dir=store)
+        # Untracked files belong in the review, so compare HEAD with the whole working copy. The copy's own
+        # repository knows the line endings and modes that differ on disk only.
+        before, store = "HEAD", path / ".git"
+        index = store / "cx-review.index"
+        shutil.copyfile(store / "index", index)
+        _git(["add", "-A"], git_dir=store, work_tree=path, index=index, cwd=path)
+        after = _git(["write-tree"], git_dir=store, index=index).stdout.decode().strip()
+        index.unlink()
     diff = _git(["diff", "--no-renames", "--no-ext-diff", "--no-textconv", before, after], git_dir=store).stdout
     (path / REVIEW_DIFF).write_bytes(diff)
     with (path / ".git" / "info" / "exclude").open("a", encoding="utf-8") as stream:
@@ -282,10 +289,14 @@ def collect(copy, turn_tree, directory):
     parts = [os.fsdecode(p) for p in listed.split(b"\0") if p]
     # A file that was held back still exists in the workspace, so a patch that adds it could not apply.
     held_back = {row["path"] for row in copy.get("skipped", [])}
+
+    def is_held_back(path):
+        return any(path == held or path.startswith(held + "/") for held in held_back)
+
     rows = [{"status": status, "path": path} for status, path in zip(parts[::2], parts[1::2])]
     changes = {
-        "files": [row for row in rows if row["path"] not in held_back],
-        "recreated": [row["path"] for row in rows if row["path"] in held_back],
+        "files": [row for row in rows if not is_held_back(row["path"])],
+        "recreated": [row["path"] for row in rows if is_held_back(row["path"])],
         "diff": None,
         "total_diff": None,
     }
@@ -294,7 +305,8 @@ def collect(copy, turn_tree, directory):
         changes["diff"] = str(directory / "changes.diff")
     if turn_tree != copy["base_tree"] and after != copy["base_tree"]:
         _write_diff(copy, copy["base_tree"], after, directory / "changes-total.diff", held_back)
-        changes["total_diff"] = str(directory / "changes-total.diff")
+        if (directory / "changes-total.diff").stat().st_size:
+            changes["total_diff"] = str(directory / "changes-total.diff")
     ignored = _git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
                    git_dir=copy["git"], work_tree=copy["path"], cwd=copy["path"], check=False).stdout
     changes["ignored"] = [os.fsdecode(p) for p in ignored.split(b"\0") if p and p != b".git/"][:50]
